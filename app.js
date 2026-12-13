@@ -1,0 +1,651 @@
+/* Deal Estate — UI, rooms and game flow. */
+(function () {
+  'use strict';
+  const DE = window.DE, ART = window.ART;
+  const { D, COL, ACT, cardName, rentFor, isFull, fullColors, bankTotal, payables, waiting, NOBUILD } = DE;
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const HUES = [4, 28, 48, 140, 190, 215, 265, 320];
+  const BOTS = ['Penny', 'Rex', 'Mabel', 'Otto', 'Ivy', 'Duke', 'Juno'];
+  const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
+  const ss = { get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { } } };
+  const rid = n => { const a = 'abcdefghijkmnpqrstuvwxyz23456789'; let s = ''; for (let i = 0; i < n; i++) s += a[Math.random() * a.length | 0]; return s; };
+  const hsl = h => 'hsl(' + (h | 0) + ' 72% 52%)';
+  const money = v => '$' + v + 'M';
+
+  let myPid = ss.get('de-pid'); if (!myPid) { myPid = rid(10); ss.set('de-pid', myPid); }
+  let myName = ls.get('de-name') || '';
+  let myHue = +(ls.get('de-hue') || HUES[Math.random() * HUES.length | 0]);
+  let myAv = ls.get('de-av') != null ? +ls.get('de-av') : (Math.random() * 5 | 0);
+  const avImg = i => { const t = window.AV ? AV.thumbnails() : []; return t[i | 0] || ''; };
+  let S = null, mode = 'menu', code = null, botN = +(ls.get('de-bots') || 2);
+  let lastLogN = 0, prevHand = new Set(), lastErrN = 0;
+  const seat = () => S ? S.p.findIndex(p => p.id === myPid) : -1;
+  const isHost = () => mode === 'host' || mode === 'local';
+
+  // ---------------- sound ----------------
+  const SND = {
+    on: ls.get('de-snd') !== '0', ctx: null,
+    ensure() { if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } } if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => { }); },
+    tone(f, d, type, vol, delay, f2) {
+      const c = this.ctx, t = c.currentTime + (delay || 0), o = c.createOscillator(), g = c.createGain();
+      o.type = type || 'sine'; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol || 0.15, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      o.connect(g).connect(c.destination); o.start(t); o.stop(t + d + 0.05);
+    },
+    noise(d, vol, f, delay) {
+      const c = this.ctx, t = c.currentTime + (delay || 0), b = c.createBuffer(1, c.sampleRate * d, c.sampleRate), a = b.getChannelData(0);
+      for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * (1 - i / a.length);
+      const s = c.createBufferSource(); s.buffer = b; const fl = c.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = f || 2500; const g = c.createGain(); g.gain.value = vol || 0.3;
+      s.connect(fl).connect(g).connect(c.destination); s.start(t);
+    },
+    play(k) {
+      if (!this.on || !this.ctx) return;
+      try {
+        switch (k) {
+          case 'card': case 'prop': case 'move': this.noise(0.12, 0.35, 3000); break;
+          case 'tap': this.tone(660, 0.06, 'triangle', 0.06); break;
+          case 'bank': case 'paid': this.tone(1320, 0.12, 'square', 0.05); this.tone(1760, 0.25, 'square', 0.05, 0.08); break;
+          case 'rent': case 'debt': case 'bday': this.tone(523, .12, 'triangle', .12); this.tone(784, .2, 'triangle', .12, .1); break;
+          case 'set': [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.28, 'triangle', 0.12, i * 0.09)); break;
+          case 'win': [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.35, 'triangle', 0.14, i * 0.13)); break;
+          case 'no': this.tone(180, 0.35, 'sawtooth', 0.08, 0, 90); break;
+          case 'stole': case 'brk': case 'sly': case 'swap': this.noise(0.35, 0.3, 900); this.tone(700, 0.3, 'sine', 0.08, 0, 200); break;
+          case 'turn': this.tone(880, 0.18, 'sine', 0.1); this.tone(1175, 0.3, 'sine', 0.1, 0.12); break;
+          case 'go': case 'draw': this.noise(0.08, 0.3, 3500); this.noise(0.08, 0.3, 3500, 0.1); break;
+          case 'build': this.tone(392, .1, 'square', .06); this.tone(523, .2, 'square', .06, .08); break;
+          case 'roll': case 'dice': for (let i = 0; i < 5; i++) this.noise(0.05, 0.4, 1800 + i * 300, i * 0.11); break;
+          case 'cancel': this.tone(300, 0.2, 'triangle', 0.08, 0, 200); break;
+        }
+      } catch (e) { }
+    },
+  };
+  ['pointerdown', 'touchend', 'click'].forEach(ev => document.addEventListener(ev, () => SND.ensure(), { passive: true }));
+  window.onDEContextLost = () => toast('Graphics paused by the device. Close other tabs or reload if the table stays frozen.', 'err');
+
+  // ---------------- network ----------------
+  const NET = { room: null, nr: null, failed: false, peers: [], unsub: [], acts: [], actN: +(ss.get('de-actn') || 0), hostSeen: 0, lastSeen: {}, joinedAt: 0 };
+  async function initRoom() {
+    if (window.__mockRoom) { NET.room = window.__mockRoom; updateNetNote(); return; }
+    if (!window.claude || !window.claude.use) { NET.failed = true; updateNetNote(); return; }
+    const timer = setTimeout(() => { if (!NET.room) { NET.failed = true; updateNetNote(); } }, 15000);
+    let r = null; try { r = await window.claude.use('room'); } catch (e) { r = null; }
+    clearTimeout(timer); NET.room = r; NET.failed = !r; updateNetNote();
+  }
+  async function joinNet(c) {
+    let nr = null;
+    try { nr = await NET.room.join('de-' + c.toLowerCase()); } catch (e) { nr = null; }
+    NET.nr = nr || NET.room; NET.peers = []; NET.joinedAt = Date.now(); NET.hostSeen = Date.now();
+    NET.unsub.push(NET.nr.onPeers(onPeers, err => toast('Connection problem (' + (err && err.code) + ')', 'err')));
+    setPres({ pid: myPid, name: myName, hue: myHue, av: myAv, rc: c, act: [], st: null });
+  }
+  function setPres(p) { if (NET.nr) NET.nr.presence(p).catch(e => console.warn('presence', e)); }
+  async function leaveNet() {
+    NET.unsub.forEach(f => { try { f(); } catch (e) { } }); NET.unsub = [];
+    if (NET.nr) { const nr = NET.nr; NET.nr = null; try { await nr.presence({ rc: null, st: null, act: null }); } catch (e) { } if (nr !== NET.room && nr.leave) nr.leave().catch(() => { }); }
+    NET.peers = []; NET.acts = [];
+  }
+  function onPeers(ch) {
+    if (!code) return;
+    NET.peers = ch.peers.filter(p => p.presence && p.presence.rc === code && p.kind !== 'agent');
+    const now = Date.now(); NET.peers.forEach(p => { if (p.presence.pid) NET.lastSeen[p.presence.pid] = now; });
+    if (mode === 'host') hostOnPeers(); else if (mode === 'client') clientOnPeers();
+  }
+  function hostOnPeers() {
+    if (!S) return;
+    let changed = false; const present = new Set([myPid]);
+    for (const p of NET.peers) {
+      if (p.sameTab) continue;
+      const pr = p.presence; const pid = typeof pr.pid === 'string' ? pr.pid.slice(0, 20) : null; if (!pid || pid === myPid) continue;
+      present.add(pid);
+      if (pr.st && pr.st.code === code && typeof pr.st.v === 'number' && (pr.st.v > S.v || (pr.st.v === S.v && pid < myPid))) { yieldHost(pr.st); return; }
+      let pi = S.p.findIndex(x => x.id === pid);
+      if (pi < 0 && S.ph === 'lobby' && pr.name && !pr.st) { if (DE.addPlayer(S, pid, pr.name, pr.hue, 0, pr.av)) { pi = S.p.length - 1; changed = true; } }
+      if (pi >= 0 && S.ph === 'lobby') { const P = S.p[pi]; const nm = String(pr.name || 'Player').slice(0, 14); if (P.n !== nm || P.hu !== (pr.hue | 0)) { P.n = nm; P.hu = pr.hue | 0; changed = true; } if (pr.av != null && (pr.av | 0) !== P.av && P.reqAv !== (pr.av | 0)) { P.reqAv = pr.av | 0; const a = DE.freeAvatar(S, pr.av, P); if (a !== P.av) { P.av = a; } changed = true; } }
+      if (pi >= 0 && S.p[pi].away) { S.p[pi].away = 0; changed = true; }
+      const acts = Array.isArray(pr.act) ? pr.act : [];
+      for (const a of acts) {
+        const n = a && (a.n | 0); if (!n || n <= (S.ack[pid] || 0)) continue;
+        S.ack[pid] = n; changed = true;
+        if (pi >= 0) { const e = DE.apply(S, pi, a.a); if (e) S.err = { pid, n, e }; }
+      }
+    }
+    if (S.ph === 'lobby') { const b = S.p.length; S.p = S.p.filter(P => P.bot || present.has(P.id)); if (S.p.length !== b) changed = true; }
+    else S.p.forEach(P => { if (!P.bot && !present.has(P.id) && !P.away) { P.away = 1; changed = true; } });
+    if (changed) commit();
+  }
+  function clientOnPeers() {
+    let best = null;
+    for (const p of NET.peers) { const st = p.presence.st; if (st && st.code === code && typeof st.v === 'number' && Array.isArray(st.p) && (!best || st.v > best.v)) best = st; }
+    if (best) { NET.hostSeen = Date.now(); if (!S || best.v !== S.v) receive(JSON.parse(JSON.stringify(best))); }
+  }
+  function receive(st) {
+    const prev = S; if (!S || S.code !== st.code) { lastLogN = st.log.length ? st.log[st.log.length - 1].n - 1 : 0; prevHand = new Set(); }
+    S = st;
+    const ack = (S.ack && S.ack[myPid]) || 0;
+    if (ack > NET.actN) NET.actN = ack;
+    const before = NET.acts.length; NET.acts = NET.acts.filter(a => a.n > ack);
+    if (NET.acts.length !== before) setPres({ act: NET.acts });
+    if (S.err && S.err.pid === myPid && S.err.n > lastErrN) { lastErrN = S.err.n; toast(S.err.e, 'err'); }
+    render(prev);
+  }
+  function becomeHost() {
+    mode = 'host'; S.host = myPid; NET.acts = []; setPres({ act: [] });
+    toast('The host left, so you are hosting now');
+    S.v += 1; commit(); hostOnPeers();
+  }
+  function yieldHost(st) { mode = 'client'; setPres({ st: null }); receive(JSON.parse(JSON.stringify(st))); }
+  function broadcast() {
+    let st = S, js = JSON.stringify(st);
+    if (js.length > 3600) { st = Object.assign({}, S, { log: S.log.slice(-3) }); js = JSON.stringify(st); }
+    if (js.length > 3900) { st = Object.assign({}, st, { ack: {} }); }
+    setPres({ st });
+  }
+  setInterval(() => {
+    if (mode !== 'client' || !code) return;
+    const gone = Date.now() - NET.hostSeen;
+    if (!S) {
+      if (gone > 7000) {
+        const save = ls.get('de-save-' + code);
+        if (save) { try { const st = JSON.parse(save); if (st.p.some(p => p.id === myPid)) { S = st; lastLogN = st.ln; becomeHost(); return; } } catch (e) { } }
+        renderLobby();
+      }
+      return;
+    }
+    if (gone > 5000) {
+      const cands = S.p.filter(P => !P.bot && (P.id === myPid || NET.peers.some(x => x.presence.pid === P.id))).map(P => P.id).sort();
+      if (cands[0] === myPid) becomeHost();
+    }
+  }, 1000);
+
+  // ---------------- engine glue ----------------
+  function commit() {
+    S.v++;
+    if (mode === 'host') { broadcast(); ls.set('de-save-' + code, JSON.stringify(S)); }
+    render();
+  }
+  function send(m) {
+    if (!S) return;
+    if (isHost()) { const e = DE.apply(S, seat(), m); if (e) toast(e, 'err'); else commit(); return; }
+    NET.actN++; ss.set('de-actn', NET.actN);
+    NET.acts.push({ n: NET.actN, a: m }); if (NET.acts.length > 6) NET.acts.shift();
+    setPres({ act: NET.acts });
+  }
+  let botNext = 0;
+  function isAuto(pi) {
+    const P = S.p[pi]; if (!P) return false; if (P.bot) return true;
+    if (mode === 'local') return P.id !== myPid;
+    if (P.id === myPid) return false;
+    return !!P.away && Date.now() - (NET.lastSeen[P.id] || 0) > 20000;
+  }
+  setInterval(() => {
+    if (!isHost() || !S || (S.ph !== 'play' && S.ph !== 'roll') || Date.now() < botNext) return;
+    const who = S.ph === 'roll' ? DE.rollWaiting(S) : S.pend ? waiting(S).map(w => w.who) : [S.turn];
+    for (const pi of [...new Set(who)]) {
+      if (!isAuto(pi)) continue;
+      const m = DE.botMove(S, pi); if (!m) continue;
+      const e = DE.apply(S, pi, m);
+      if (e) { console.warn('bot move refused', e, m); if (!S.pend && S.turn === pi) DE.apply(S, pi, { k: 'end', disc: S.p[pi].h.slice(0, Math.max(0, S.p[pi].h.length - 7)) }); }
+      commit(); botNext = Date.now() + (S.ph === 'roll' ? 1100 : S.pend ? 800 : 1050); return;
+    }
+  }, 200);
+
+  // ---------------- toasts & banners ----------------
+  function toast(msg, kind, hue) {
+    const box = $('#toasts'); const t = document.createElement('div'); t.className = 'toast';
+    const dot = document.createElement('i'); dot.style.background = kind === 'err' ? '#d83a3f' : hue != null ? hsl(hue) : '#f4c860';
+    const sp = document.createElement('span'); sp.textContent = msg; t.append(dot, sp); box.appendChild(t);
+    while (box.children.length > 4) box.firstChild.remove();
+    setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 400); }, kind === 'err' ? 4200 : 3600);
+  }
+  const HIST = []; let tkTimer = 0;
+  function ticker(msg, hue) {
+    const el = $('#ticker'); el.innerHTML = '';
+    const t = document.createElement('div'); t.className = 'tk';
+    const dot = document.createElement('i'); dot.style.background = hue != null ? hsl(hue) : '#f4c860';
+    const sp = document.createElement('span'); sp.textContent = msg; t.append(dot, sp); el.appendChild(t);
+    clearTimeout(tkTimer); tkTimer = setTimeout(() => t.classList.add('fade'), 4200);
+  }
+  function showHistory() {
+    const items = HIST.slice().reverse().map(h => `<li><i style="background:${h.hue != null ? hsl(h.hue) : '#f4c860'}"></i><span>${esc(h.m)}</span></li>`).join('');
+    pick({ title: 'Move history', closeLabel: 'Close', html: '<ul class="hist">' + (items || '<li>No moves yet.</li>') + '</ul>' });
+  }
+  function banner(big, small) {
+    const b = $('#banner'); b.innerHTML = esc(big) + (small ? '<small>' + esc(small) + '</small>' : '');
+    b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
+  }
+
+  // ---------------- sheet (modal picker) ----------------
+  let sheetRes = null, sheetKind = '', sheetKey = '';
+  function closeSheet(v) { $('#sheet').classList.remove('on'); sheetKind = ''; sheetKey = ''; const r = sheetRes; sheetRes = null; if (r) r(v === undefined ? null : v); }
+  const cardBtn = (id, i, label, attr) => `<button class="gc" data-c="${i}" ${attr || ''} style="background-image:url(${ART.faceURL(id)})" aria-label="${esc(label || cardName(id))}">${label ? '<em>' + esc(label) + '</em>' : ''}</button>`;
+  function pick(o) {
+    if (sheetRes) closeSheet(null);
+    return new Promise(res => {
+      sheetRes = res; sheetKind = o.kind || 'play'; sheetKey = o.key || '';
+      const el = $('#sheetIn'); const cancel = o.cancel !== false;
+      let h = '<h2>' + esc(o.title) + '</h2>' + (o.sub ? '<p class="sub">' + esc(o.sub) + '</p>' : '');
+      const btns = (o.buttons || []).map((b, i) => `<button data-b="${i}" class="${b.cls || ''}" ${b.disabled ? 'disabled' : ''}><span style="display:inline-flex;align-items:center">${b.dot ? `<i class="sw2" style="background:${b.dot}"></i>` : ''}${esc(b.label)}</span>${b.right ? `<span class="r">${esc(b.right)}</span>` : ''}</button>`).join('');
+      if (o.card != null) h += `<div class="sh-body"><div class="sh-card" style="background-image:url(${ART.faceURL(o.card)})"></div><div class="btns">${btns}${o.note ? '<p class="note">' + esc(o.note) + '</p>' : ''}</div></div>`;
+      else if (btns) h += `<div class="btns">${btns}</div>`;
+      if (o.cards) h += `<div class="grid ${o.cards.some(c => c.label) ? 'lab' : ''}">${o.cards.map((c, i) => cardBtn(c.id, i, c.label, o.multi ? 'aria-pressed="false"' : '')).join('')}</div>`;
+      if (o.html) h += o.html;
+      const multi = o.multi;
+      h += `<div class="foot">${multi ? '<span class="total" id="shTot" style="margin-right:auto;align-self:center"></span>' + (multi.auto ? '<button id="shAuto">Auto-pick</button>' : '') + '<button id="shOk" class="pri"></button>' : ''}${cancel ? '<button id="shX">' + (o.closeLabel || 'Cancel') + '</button>' : ''}</div>`;
+      el.innerHTML = h; $('#sheet').classList.add('on');
+      const sel = new Set(multi && multi.pre ? multi.pre : []);
+      const upd = () => {
+        if (!multi) return;
+        el.querySelectorAll('.gc').forEach(b => b.setAttribute('aria-pressed', sel.has(+b.dataset.c) ? 'true' : 'false'));
+        const r = multi.status([...sel].map(i => o.cards[i].id));
+        $('#shTot').textContent = r.text; const ok = $('#shOk'); ok.textContent = r.label; ok.disabled = !r.ok;
+      };
+      el.onclick = e => {
+        const b = e.target.closest('button'); if (!b || b.disabled) return;
+        SND.play('tap');
+        if (b.id === 'shX') return closeSheet(null);
+        if (b.id === 'shOk') return closeSheet([...sel].map(i => o.cards[i].id));
+        if (b.id === 'shAuto') { const ids = multi.auto(); sel.clear(); o.cards.forEach((c, i) => { if (ids.includes(c.id)) sel.add(i); }); return upd(); }
+        if (b.dataset.b != null) return closeSheet(o.buttons[+b.dataset.b].value);
+        if (b.dataset.c != null && o.cards) { const i = +b.dataset.c; if (multi) { sel.has(i) ? sel.delete(i) : sel.add(i); upd(); } else closeSheet(o.cards[i].value); return; }
+        if (o.onClick) o.onClick(b);
+      };
+      $('#sheet').onclick = e => { if (e.target.id === 'sheet' && cancel) closeSheet(null); };
+      upd();
+    });
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetRes && sheetKind !== 'resp') closeSheet(null); });
+
+  // ---------------- card play flows ----------------
+  const myP = () => S.p[seat()];
+  const opps = () => S.p.map((_, i) => i).filter(i => i !== seat());
+  const freeTurn = () => S && S.ph === 'play' && seat() >= 0 && S.turn === seat() && !S.pend;
+  function describe(d) {
+    if (d.t === 'm') return 'Money. Bank it to pay debts and rent.';
+    if (d.t === 'p') return COL[d.c].n + ' property. ' + COL[d.c].sz + ' make a full set. Worth ' + money(d.v) + ' as payment.';
+    if (d.t === 'w') return d.multi ? 'Counts as any color. Can’t be used to pay.' : 'Counts as ' + COL[d.cs[0]].n + ' or ' + COL[d.cs[1]].n + '. You can flip it on your turn.';
+    if (d.t === 'r') return d.multi ? 'Charge one player rent for any color you own.' : 'Every other player pays rent for one of these colors.';
+    return ACT[d.a].d;
+  }
+  function haveText(P, c) { const n = P.s.filter(s => s.c === c).reduce((t, s) => t + s.k.length, 0); return n ? n + '/' + COL[c].sz + ' owned' : ''; }
+  function looseCards(pi) { const out = []; S.p[pi].s.forEach(s => { if (!isFull(s)) s.k.forEach(id => out.push(id)); }); return out; }
+  async function onHandCard(id) {
+    const d = D[id], P = myP(); if (!P) return;
+    const can = freeTurn() && S.plays < 3;
+    const note = S.ph !== 'play' ? '' : S.turn !== seat() ? 'Wait for your turn to play cards.' : S.pend ? 'Waiting on a response first.' : S.plays >= 3 ? 'You’ve used your 3 plays. End your turn.' : '';
+    const bank = (d.t !== 'p' && d.t !== 'w') ? { label: 'Put in bank', right: money(d.v), value: { k: 'play', id, as: 'bank' }, disabled: !can } : null;
+    const O = opps(); const B = [];
+    if (d.t === 'm') { bank.cls = 'pri'; B.push(bank); }
+    if (d.t === 'p') B.push({ label: 'Play to ' + COL[d.c].n, dot: COL[d.c].hex, cls: 'pri', right: haveText(P, d.c), value: { k: 'play', id }, disabled: !can });
+    if (d.t === 'w') d.cs.forEach(c => B.push({ label: 'Play as ' + COL[c].n, dot: COL[c].hex, right: haveText(P, c), value: { k: 'play', id, c }, disabled: !can }));
+    if (d.t === 'r') { d.cs.forEach(c => { const r = rentFor(P, c); B.push({ label: 'Charge ' + COL[c].n + ' rent', dot: COL[c].hex, right: r ? money(r) + (d.multi ? '' : ' each') : 'none owned', value: { rent: c }, disabled: !can || !r }); }); B.push(bank); }
+    if (d.t === 'a') {
+      const a = d.a; let ok = can, why = '';
+      const lab = { go: 'Play: draw 2 cards', debt: 'Play: pick who pays ' + money(5), bday: 'Play: everyone pays ' + money(2), sly: 'Play: pick a property to swipe', swap: 'Play: pick a swap', brk: 'Play: pick a set to take over', house: 'Play: build a House', hotel: 'Play: build a Hotel' }[a];
+      if (a === 'sly' && !O.some(i => looseCards(i).length)) { ok = false; why = 'nothing to swipe'; }
+      if (a === 'swap' && (!O.some(i => looseCards(i).length) || !looseCards(seat()).length)) { ok = false; why = 'no loose properties'; }
+      if (a === 'brk' && !O.some(i => S.p[i].s.some(isFull))) { ok = false; why = 'no complete sets out'; }
+      if (a === 'house' && !P.s.some(s => isFull(s) && !NOBUILD[s.c] && s.h == null)) { ok = false; why = 'needs a complete set'; }
+      if (a === 'hotel' && !P.s.some(s => isFull(s) && s.h != null && s.t == null)) { ok = false; why = 'needs a set with a House'; }
+      if (lab) B.push({ label: lab, cls: 'pri', value: { act: a }, disabled: !ok, right: why });
+      B.push(bank);
+    }
+    let sub = describe(d);
+    if (d.t === 'a' && d.a === 'no') sub += ' Keep it in your hand: you’ll be offered it when someone targets you.';
+    if (d.t === 'a' && d.a === 'dbl') sub += ' Choose a Rent card to use it.';
+    const ch = await pick({ title: cardName(id), sub, card: id, buttons: B.filter(Boolean), note });
+    if (!ch) return;
+    if (ch.k) return send(ch);
+    if (ch.rent) return rentFlow(id, ch.rent);
+    if (ch.act) return actFlow(id, ch.act);
+  }
+  function pickPlayer(title, sub) {
+    return pick({ title, sub, buttons: opps().map(i => { const P = S.p[i]; return { label: P.n, dot: hsl(P.hu), right: 'Bank ' + money(bankTotal(P)) + ' · ' + P.s.reduce((t, s) => t + s.k.length, 0) + ' props', value: { tp: i } }; }) }).then(v => v ? v.tp : null);
+  }
+  async function rentFlow(id, c) {
+    const d = D[id], P = myP(); const r = rentFor(P, c); const m = { k: 'play', id, c, dbl: [] };
+    if (d.multi) { const tp = await pickPlayer('Charge who?', 'They pay ' + money(r) + ' ' + COL[c].n + ' rent.'); if (tp == null) return; m.tp = tp; }
+    const dbls = P.h.filter(x => D[x].t === 'a' && D[x].a === 'dbl'); const free = 2 - S.plays;
+    if (dbls.length && free > 0) {
+      const bs = [{ label: 'Just the rent', right: money(r), value: { n: 0 } }, { label: 'Add Double Rent', right: money(r * 2) + ' · +1 play', value: { n: 1 }, cls: 'pri' }];
+      if (dbls.length > 1 && free > 1) bs.push({ label: 'Double it twice', right: money(r * 4) + ' · +2 plays', value: { n: 2 } });
+      const v = await pick({ title: 'Double the rent?', sub: 'You have ' + dbls.length + ' Double Rent card' + (dbls.length > 1 ? 's' : '') + '.', buttons: bs });
+      if (!v) return; m.dbl = dbls.slice(0, v.n);
+    }
+    send(m);
+  }
+  async function actFlow(id, a) {
+    const P = myP(), O = opps();
+    if (a === 'go' || a === 'bday') return send({ k: 'play', id });
+    if (a === 'debt') { const tp = await pickPlayer('Who owes you ' + money(5) + '?', 'They can answer with Nope!'); if (tp != null) send({ k: 'play', id, tp }); return; }
+    if (a === 'sly' || a === 'swap') {
+      const cards = []; O.forEach(i => looseCards(i).forEach(c => cards.push({ id: c, label: S.p[i].n, value: { tp: i, tc: c } })));
+      const v = await pick({ title: a === 'sly' ? 'Swipe which property?' : 'Which property do you want?', sub: 'Cards in complete sets are safe.', cards }); if (!v) return;
+      if (a === 'sly') return send({ k: 'play', id, tp: v.tp, tc: v.tc });
+      const mine = looseCards(seat()).map(c => ({ id: c, label: COL[DE.setOf(P, c).c].n, value: c }));
+      const mc = await pick({ title: 'Give which of yours?', sub: S.p[v.tp].n + ' gets it in return.', cards: mine }); if (mc == null) return;
+      return send({ k: 'play', id, tp: v.tp, tc: v.tc, mc });
+    }
+    if (a === 'brk') {
+      const bs = []; O.forEach(i => S.p[i].s.forEach((s, si) => { if (isFull(s)) bs.push({ label: S.p[i].n + '’s ' + COL[s.c].n + ' set', dot: COL[s.c].hex, right: s.k.length + ' cards' + (s.h != null ? ' + House' : '') + (s.t != null ? ' + Hotel' : ''), value: { tp: i, si } }); }));
+      const v = await pick({ title: 'Take over which set?', buttons: bs }); if (v) send({ k: 'play', id, tp: v.tp, si: v.si }); return;
+    }
+    if (a === 'house' || a === 'hotel') {
+      const bs = []; P.s.forEach((s, si) => { if (isFull(s) && !NOBUILD[s.c] && (a === 'house' ? s.h == null : s.h != null && s.t == null)) bs.push({ label: COL[s.c].n + ' set', dot: COL[s.c].hex, right: 'rent ' + money(rentFor({ s: [s] }, s.c)) + ' → ' + money(rentFor({ s: [s] }, s.c) + (a === 'house' ? 3 : 4)), value: { si } }); });
+      const v = await pick({ title: 'Build on which set?', buttons: bs }); if (v) send({ k: 'play', id, si: v.si });
+    }
+  }
+  async function endTurn() {
+    const P = myP(); if (!P || !freeTurn()) return;
+    const over = P.h.length - 7;
+    if (over > 0) {
+      const ids = await pick({ title: 'Discard ' + over + ' card' + (over > 1 ? 's' : ''), sub: 'You can hold 7 cards at the end of your turn.', cards: P.h.map(id => ({ id })), multi: { status: s => ({ text: s.length + ' / ' + over, label: 'Discard', ok: s.length === over }) } });
+      if (!ids) return; return send({ k: 'end', disc: ids });
+    }
+    send({ k: 'end' });
+  }
+
+  // ---------------- responses ----------------
+  function checkPrompts() {
+    const me = seat();
+    if (me < 0 || !S || S.ph !== 'play') { if (sheetKind === 'resp') closeSheet(null); return; }
+    const w = waiting(S).find(x => x.who === me);
+    if (!w) { if (sheetKind === 'resp') closeSheet(null); return; }
+    const key = S.pend.card + ':' + w.tgi + ':' + w.t.n + ':' + w.t.turn;
+    if (sheetKind === 'resp' && sheetKey === key) return;
+    respond(w, key);
+  }
+  async function respond(w, key) {
+    const pd = S.pend, t = w.t, P = myP(), A = S.p[pd.by];
+    const nopes = P.h.filter(id => D[id].t === 'a' && D[id].a === 'no').length;
+    const what = pd.k === 'pay' ? (D[pd.card].t === 'r' ? COL[pd.c].n + ' rent' : D[pd.card].a === 'bday' ? 'Party Time!' : 'Collect Debt') : DE.PEND_WORD[pd.k];
+    let title, sub, ok;
+    if (t.turn === 't') {
+      if (pd.k === 'pay') { title = A.n + ' wants ' + money(t.amt); sub = 'For ' + what + (t.n ? '. Your Nope! was Noped back.' : '.'); ok = payables(P).length ? 'Choose cards to pay' : 'Pay nothing (you have no assets)'; }
+      if (pd.k === 'sly') { title = A.n + ' is swiping your ' + cardName(pd.tc); ok = 'Let it go'; }
+      if (pd.k === 'swap') { title = A.n + ' wants to swap'; sub = 'Their ' + cardName(pd.mc) + ' for your ' + cardName(pd.tc) + '.'; ok = 'Accept the swap'; }
+      if (pd.k === 'brk') { title = 'Hostile Takeover!'; sub = A.n + ' wants your complete ' + COL[pd.c].n + ' set.'; ok = 'Hand it over'; }
+      if (t.n && pd.k !== 'pay') sub = (sub ? sub + ' ' : '') + 'Your Nope! was Noped back.';
+    } else {
+      title = S.p[t.p].n + ' said Nope!'; sub = 'They blocked your ' + what + '. Nope them back, or let it go.'; ok = 'Let it go';
+    }
+    const bs = [];
+    if (nopes) bs.push({ label: 'Play Nope!', right: nopes + ' in hand', cls: 'pri', value: 'no' });
+    bs.push({ label: ok, value: 'ok' });
+    const v = await pick({ kind: 'resp', key, title, sub, card: pd.card, buttons: bs, cancel: false });
+    if (!v) return;
+    if (v === 'no') return send({ k: 'no', tgi: w.tgi });
+    if (t.turn === 't' && pd.k === 'pay' && payables(P).length) {
+      const cards = payables(P).map(id => ({ id, label: P.b.includes(id) ? 'Bank' : 'Property' }));
+      const all = cards.length, tot = cards.reduce((s, c) => s + D[c.id].v, 0);
+      const ids = await pick({
+        kind: 'resp', key, title: 'Pay ' + A.n + ' ' + money(t.amt), sub: tot < t.amt ? 'You don’t have enough, so you pay everything you can.' : 'No change is given. Hand cards can’t be used.',
+        cards, cancel: false, multi: { pre: tot <= t.amt ? cards.map((_, i) => i) : [], auto: () => DE.choosePay(S, seat(), t.amt), status: s => { const sum = s.reduce((a, id) => a + D[id].v, 0); return { text: money(sum) + ' of ' + money(t.amt), label: 'Pay ' + money(sum), ok: sum >= t.amt || s.length === all }; } }
+      });
+      if (!ids) return; return send({ k: 'ok', tgi: w.tgi, pay: ids });
+    }
+    send({ k: 'ok', tgi: w.tgi, pay: [] });
+  }
+
+  // ---------------- player view ----------------
+  function setsHTML(P, wild) {
+    if (!P.s.length) return '<p class="note">No properties yet.</p>';
+    return '<div class="sv-row">' + P.s.map(s => {
+      const ids = s.k.concat(s.h != null ? [s.h] : [], s.t != null ? [s.t] : []);
+      return `<div><p class="sv-h">${COL[s.c].n} ${Math.min(s.k.length, COL[s.c].sz)}/${COL[s.c].sz} · rent ${money(rentFor({ s: [s] }, s.c))}</p><div class="sv-set ${isFull(s) ? 'full' : ''}">${ids.map(id => `<button class="gc" ${wild && D[id].t === 'w' ? `data-w="${id}" title="Move this wild"` : 'tabindex="-1"'} style="background-image:url(${ART.faceURL(id)})" aria-label="${esc(cardName(id))}"></button>`).join('')}</div></div>`;
+    }).join('') + '</div>';
+  }
+  async function viewPlayer(i) {
+    const P = S.p[i]; if (!P) return; const mine = i === seat(); const canMove = mine && freeTurn();
+    const html = `<div class="sets-view"><div>${setsHTML(P, canMove)}</div>${canMove && P.s.some(s => s.k.some(id => D[id].t === 'w')) ? '<p class="note">Tap a wild card to move it to another color. Moving is free.</p>' : ''}
+      <div><p class="sv-h">Bank · ${money(bankTotal(P))}</p><div class="sv-row">${P.b.length ? P.b.map(id => `<div class="sv-set" style="padding:4px"><button class="gc" tabindex="-1" style="width:54px;background-image:url(${ART.faceURL(id)})" aria-label="${esc(cardName(id))}"></button></div>`).join('') : '<p class="note">Empty.</p>'}</div></div></div>`;
+    let moving = null;
+    const p = pick({ title: (mine ? 'Your table' : P.n + '’s table'), sub: P.h.length + ' cards in hand · ' + fullColors(P).length + ' of 3 sets complete', html, closeLabel: 'Close', onClick: b => { if (b.dataset.w) { moving = +b.dataset.w; closeSheet(null); } } });
+    await p;
+    if (moving != null) {
+      const d = D[moving]; const cur = DE.setOf(P, moving).c;
+      const v = await pick({ title: 'Move wild to…', card: moving, buttons: d.cs.filter(c => c !== cur).map(c => ({ label: COL[c].n, dot: COL[c].hex, right: haveText(P, c), value: { c } })) });
+      if (v) send({ k: 'move', id: moving, c: v.c });
+    }
+  }
+
+  // ---------------- rendering ----------------
+  function render(prev) {
+    const me = seat();
+    const inGame = S && S.ph !== 'lobby';
+    $('#menu').style.display = mode === 'menu' ? 'block' : 'none'; SCENE.setMenu && SCENE.setMenu(mode === 'menu');
+    $('#lobby').style.display = mode !== 'menu' && (!S || S.ph === 'lobby') ? 'grid' : 'none';
+    $('#hud').classList.toggle('on', !!inGame && mode !== 'menu');
+    if (mode === 'menu') { SCENE.layout(null, 0, {}); return; }
+    if (!S || S.ph === 'lobby') { renderLobby(); SCENE.layout(S, Math.max(me, 0), {}); return; }
+    $('#roomtag').textContent = mode === 'local' ? 'Practice' : 'Room ' + code;
+    SCENE.layout(S, me, { spectator: me < 0 });
+    const w = waiting(S); SCENE.setFocus(w.length ? w[0].who : S.turn);
+    processLog();
+    renderChips(); renderHand(); renderBar(); renderRoll(); checkPrompts(); renderWin();
+  }
+  let justFirst = false;
+  function processLog() {
+    const me = seat();
+    S.log.forEach(e => {
+      if (e.n <= lastLogN) return; lastLogN = e.n;
+      const P = S.p[e.p];
+      HIST.push({ m: e.m, hue: P ? P.hu : null }); if (HIST.length > 60) HIST.shift();
+      if (e.k !== 'turn' && e.k !== 'shuf') { if (e.k === 'dice' || e.k === 'first' || e.k === 'tie') setTimeout(() => ticker(e.m, P ? P.hu : null), 1300); else ticker(e.m, P ? P.hu : null); }
+      SCENE.focus(e.p, e.k); SND.play(e.k === 'turn' ? (e.p === me ? 'turn' : 'draw') : e.k);
+      if (e.k === 'set') { SCENE.burst(e.p, COL[e.x] && COL[e.x].hex); if (e.p === me) banner('Set complete!', COL[e.x].n + ' · ' + fullColors(S.p[me]).length + ' of 3'); }
+      if (e.k === 'paid' && e.x >= 0 && e.m.includes(' pays ')) SCENE.coins(e.p, e.x, 6);
+      if (e.k === 'turn' && e.p === me && !justFirst) banner('Your turn!', 'Play up to 3 cards');
+      justFirst = e.k === 'first';
+      if (e.k === 'no') banner('Nope!', P ? P.n : '');
+      if (e.k === 'brk') banner('Takeover!', P ? P.n + ' strikes' : '');
+      if (e.p >= 0) { const rk = { set: 'cheer', win: 'cheer', stole: 'cheer', first: 'cheer', no: 'cheer', brk: 'wave', paid: 'sad', turn: 'wave', rent: 'wave', debt: 'wave', bday: 'cheer' }[e.k]; if (rk) SCENE.react(e.p, rk); }
+      if (e.k === 'dice') { SCENE.rollDie(e.p, e.x); if (e.p === me) rolling = false; }
+      if (e.k === 'tie') setTimeout(() => banner('Tie!', 'Tied players roll again'), 1300);
+      if (e.k === 'first') { setTimeout(() => banner((P ? (e.p === me ? 'You go' : P.n + ' goes') : '') + ' first!', 'Rolled a ' + e.x), 1400); SCENE.clearDice(3.2); }
+      if (e.k === 'win') { SCENE.burst(e.p, null, 120); SCENE.burst(-1, null, 220); SND.play('win'); }
+    });
+  }
+  function renderChips() {
+    const me = seat(); const n = S.p.length; const order = S.p.map((_, i) => (Math.max(me, 0) + i) % n);
+    $('#chips').innerHTML = order.map(i => {
+      const P = S.p[i]; const fc = fullColors(P).length;
+      return `<button class="chip ${S.turn === i && S.ph === 'play' ? 'turn' : ''} ${P.away ? 'away' : ''}" data-p="${i}" aria-label="View ${esc(P.n)}’s table"><span class="av" style="border-color:${hsl(P.hu)}"><img alt="" src="${avImg(P.av)}"></span><span class="nm">${esc(P.n)}${i === me ? ' (you)' : ''}${P.bot ? ' · bot' : ''}</span><span class="st">${P.h.length} card${P.h.length === 1 ? "" : "s"} · ${money(bankTotal(P))}<span class="sets">${[0, 1, 2].map(k => `<i class="${k < fc ? 'f' : ''}"></i>`).join('')}</span></span></button>`;
+    }).join('');
+  }
+  const TORD = { p: 0, w: 1, m: 2, r: 3, a: 4 };
+  function renderHand() {
+    const me = seat(); const el = $('#hand');
+    if (me < 0) { el.innerHTML = ''; return; }
+    const P = S.p[me];
+    const ids = P.h.slice().sort((a, b) => (TORD[D[a].t] - TORD[D[b].t]) || (D[a].c || D[a].a || '').localeCompare(D[b].c || D[b].a || '') || D[b].v - D[a].v);
+    const n = ids.length; const avail = Math.min(innerWidth - (innerWidth > 700 ? 220 : 20), 1000);
+    const cw = innerWidth < 600 ? 74 : innerHeight < 700 ? 90 : 106;
+    const ov = n * cw > avail ? (avail - n * cw) / Math.max(n - 1, 1) : -14;
+    const live = freeTurn() && S.plays < 3; el.classList.toggle('mine', live);
+    let k = 0;
+    el.innerHTML = ids.map((id, i) => {
+      const off = i - (n - 1) / 2; const isNew = !prevHand.has(id);
+      return `<button class="hc ${isNew ? 'new' : ''} ${live ? 'live' : ''}" data-id="${id}" aria-label="${esc(cardName(id))}" style="--cw:${cw}px;--ov:${ov}px;--r:${(off * 2.2).toFixed(1)}deg;--y:${(Math.abs(off) ** 2 * 0.7).toFixed(1)}px;background-image:url(${ART.faceURL(id)});${isNew ? 'animation-delay:' + (0.35 + (k++) * 0.09) + 's' : ''}"></button>`;
+    }).join('');
+    prevHand = new Set(ids);
+  }
+  function renderBar() {
+    const me = seat(); const st = $('#status');
+    const pips = '<span class="pips">' + [0, 1, 2].map(i => `<i class="${i < S.plays ? 'u' : ''}"></i>`).join('') + '</span>';
+    let txt = '';
+    if (S.ph === 'over') txt = esc(S.p[S.win].n) + ' wins!';
+    else if (S.pend) { const w = waiting(S).map(x => x.who); txt = w.includes(me) ? 'Your answer is needed' : 'Waiting for ' + esc([...new Set(w)].map(i => S.p[i].n).join(', ')); }
+    else if (S.ph === 'roll') txt = 'Rolling for first turn';
+    else if (S.turn === me) txt = 'Your turn ' + pips + (S.plays >= 3 ? ' End your turn' : ' ' + (3 - S.plays) + ' play' + (3 - S.plays === 1 ? '' : 's') + ' left');
+    else txt = esc(S.p[S.turn].n) + '’s turn ' + pips;
+    if (me < 0) txt = 'Watching · ' + txt;
+    st.innerHTML = txt;
+    $('#bEnd').style.display = freeTurn() ? '' : 'none';
+    $('#bEnd').classList.toggle('gold', freeTurn() && S.plays >= 3); $('#bEnd').classList.toggle('pri', !(freeTurn() && S.plays >= 3));
+    $('#bMine').style.display = me >= 0 && S.ph !== 'roll' ? '' : 'none';
+  }
+  let rolling = false;
+  const touchy = matchMedia('(pointer: coarse)').matches;
+  function renderRoll() {
+    const box = $('#rollui');
+    if (S.ph !== 'roll' || !S.roll) { box.style.display = 'none'; rolling = false; return; }
+    box.style.display = '';
+    const R = S.roll, me = seat(), wait = DE.rollWaiting(S);
+    $('#rTitle').textContent = R.round > 1 ? 'Tie! Roll again' : 'Roll for first turn';
+    $('#rList').innerHTML = S.p.map((P, i) => {
+      const inR = R.need.includes(i); const v = inR ? R.r[i] : (R.prev ? R.prev[i] : null);
+      return `<li class="${inR ? (R.round > 1 ? 'tie' : '') : 'out'}"><span style="color:${hsl(P.hu)}">\u25CF</span>${esc(P.n)}<b>${v != null ? v : '\u2026'}</b></li>`;
+    }).join('');
+    const mine = wait.includes(me) && !rolling;
+    const die = $('#rDie'); die.style.display = wait.includes(me) || rolling ? '' : 'none';
+    die.classList.toggle('ready', mine); die.classList.toggle('rolling', rolling); die.disabled = !mine;
+    $('#rHint').textContent = mine ? (touchy ? 'Swipe the die upward' : 'Or just click the die') : rolling ? 'Rolling\u2026' : wait.length ? 'Waiting for ' + wait.map(i => S.p[i].n).join(', ') + ' to roll' : '';
+  }
+  function doRoll() { if (!S || S.ph !== 'roll' || rolling || !DE.rollWaiting(S).includes(seat())) return; rolling = true; SND.play('roll'); send({ k: 'roll' }); setTimeout(() => { if (rolling) { rolling = false; if (S && S.ph === 'roll') renderRoll(); } }, 5000); if (S && S.ph === 'roll') renderRoll(); }
+  {
+    const die = $('#rDie'); let st = null;
+    die.addEventListener('pointerdown', e => { st = { y: e.clientY, t: performance.now(), type: e.pointerType }; try { die.setPointerCapture(e.pointerId); } catch (x) { } });
+    die.addEventListener('pointermove', e => { if (!st) return; const dy = Math.min(0, e.clientY - st.y); die.style.transform = `translateY(${Math.max(dy, -60)}px)`; });
+    const end = e => {
+      if (!st) return; const dy = st.y - e.clientY, dt = Math.max(1, performance.now() - st.t), type = st.type; st = null; die.style.transform = '';
+      const flick = dy > 30 && dy / dt > 0.25;
+      if (flick || (type === 'mouse' && Math.abs(dy) < 8)) doRoll();
+      else if (type !== 'mouse') { $('#rHint').textContent = 'Flick it upward to roll!'; }
+    };
+    die.addEventListener('pointerup', end); die.addEventListener('pointercancel', () => { st = null; die.style.transform = ''; });
+    die.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doRoll(); } });
+  }
+  function renderWin() {
+    const box = $('#win');
+    if (S.ph !== 'over') { box.classList.remove('on'); return; }
+    const W = S.p[S.win]; const me = seat();
+    $('#winIn').innerHTML = `<h1>${S.win === me ? 'You win!' : esc(W.n) + ' wins!'}</h1><p class="tag" style="margin:0">Three complete sets: ${fullColors(W).map(c => COL[c].n).join(', ')}.</p>
+      <div class="row">${isHost() ? '<button class="pri" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>'}<button id="bLook">Look at the table</button><button id="bQuit">Leave</button></div>`;
+    box.classList.add('on');
+  }
+  function renderLobby() {
+    $('#lCode').textContent = code || '';
+    const host = mode === 'host';
+    const list = S ? S.p : [];
+    $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? '<span class="tagx">bot</span>' : ''}${host && P.bot ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
+    const me = seat();
+    $('#lWait').textContent = !S ? (Date.now() - NET.joinedAt > 7000 ? 'No host found in room ' + code + ' yet. Check the code, or ask the host to open the room.' : 'Looking for the host…')
+      : host ? (list.length < 2 ? 'Waiting for friends to join. You can also add bots.' : 'Ready when you are.')
+        : me < 0 ? (list.length >= 5 ? 'This room is full.' : 'Joining…') : 'Waiting for ' + (S.p.find(p => p.id === S.host) || { n: 'the host' }).n + ' to start.';
+    const myP0 = S && S.p.find(p => p.id === myPid);
+    const lp = $('#lAvPick'); lp.parentElement.style.display = myP0 ? '' : 'none';
+    if (myP0) lp.innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="${myP0.av === i}" class="${S.p.some(p => p !== myP0 && p.av === i) ? 'taken' : ''}" title="${esc(d.name)}"><img alt="${esc(d.name)}" src="${avImg(i)}"></button>`).join('');
+    $('#bAddBot').style.display = host ? '' : 'none'; $('#bStart').style.display = host ? '' : 'none';
+    $('#bAddBot').disabled = list.length >= 5; $('#bStart').disabled = list.length < 2;
+  }
+
+  // ---------------- menu & flows ----------------
+  function genCode() { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += a[Math.random() * a.length | 0]; return s; }
+  function saveName() { myName = ($('#iName').value || '').trim().slice(0, 14) || ('Player ' + rid(2).toUpperCase()); $('#iName').value = myName; ls.set('de-name', myName); ls.set('de-hue', myHue); }
+  function updateNetNote() {
+    const ok = !!NET.room, n = $('#netNote');
+    n.textContent = ok ? (window.__standalone ? 'Online rooms ready. Host a game and send friends the invite link.' : 'Online rooms ready. Friends join with your room code.') : NET.failed ? (window.__standalone ? 'Online play couldn\u2019t load. Check your connection and reload. ' : '') + 'Online play isn\u2019t available in this view. Open the invite in a browser, signed in to claude.ai with the email the game was shared to. Bots still work here.' : 'Connecting to the online lobby…';
+    $('#bCreate').disabled = !ok; $('#bJoin').disabled = !ok;
+  }
+  function setupMenu() {
+    $('#iName').value = myName;
+    const av = () => { const a = $('#mAv'); a.src = avImg(myAv); a.style.borderColor = hsl(myHue); $('#avName').textContent = AV.LIST[myAv].name + ' \u00b7 ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv)); };
+    $('#avPick').innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="false" title="${esc(d.name)}" aria-label="${esc(d.name)}"><img alt="" src="${avImg(i)}"></button>`).join('');
+    $('#avPick').onclick = e => { const b = e.target.closest('button'); if (!b) return; myAv = +b.dataset.av; ls.set('de-av', myAv); av(); SND.play('tap'); };
+    $('#lAvPick').onclick = e => {
+      const b = e.target.closest('button'); if (!b || !S) return; myAv = +b.dataset.av; ls.set('de-av', myAv);
+      const P = S.p.find(p => p.id === myPid); if (!P) return;
+      if (mode === 'host') { P.av = DE.freeAvatar(S, myAv, P); commit(); } else { setPres({ av: myAv }); }
+    };
+    $('#iName').addEventListener('input', av);
+    const fan = [D.findIndex(d => d.a === 'brk'), D.findIndex(d => d.t === 'p' && d.c === 'db'), D.findIndex(d => d.t === 'm' && d.v === 10), D.findIndex(d => d.t === 'w' && d.multi), D.findIndex(d => d.a === 'no')];
+    $('#mFan').innerHTML = fan.map((id, i) => { const o = i - 2; return `<div class="fc" style="transform:translate(-50%,-50%) translateX(${o * 26}%) translateY(${Math.abs(o) * 7}%) rotate(${o * 11}deg);z-index:${5 - Math.abs(o)}"><img alt="" src="${ART.faceURL(id)}"></div>`; }).join('');
+    const sw = $('#swatches'); sw.innerHTML = HUES.map(h => `<button aria-label="Color" aria-pressed="${h === myHue}" data-h="${h}" style="background:${hsl(h)}"></button>`).join('');
+    sw.onclick = e => { const b = e.target.closest('button'); if (!b) return; myHue = +b.dataset.h; sw.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); av(); }; av();
+    const bc = $('#botCount'); const drawBc = () => { bc.innerHTML = [1, 2, 3, 4].map(n => `<button data-n="${n}" aria-pressed="${n === botN}" aria-label="${n} bot${n > 1 ? 's' : ''}">${n}</button>`).join(''); };
+    drawBc(); bc.onclick = e => { const b = e.target.closest('button'); if (!b) return; botN = +b.dataset.n; ls.set('de-bots', botN); drawBc(); };
+    const m = /^#r-([a-z0-9]{4,6})$/i.exec(location.hash || '');
+    if (m) { $('#iCode').value = m[1].toUpperCase(); const j = $('#joinHint'); j.style.display = ''; j.textContent = 'You’re invited to room ' + m[1].toUpperCase() + '. Enter your name, then press Join.'; }
+    $('#bCreate').onclick = async () => {
+      saveName(); code = genCode(); mode = 'host';
+      S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv); lastLogN = 0;
+      await joinNet(code); setPres({ st: null }); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
+      commit();
+    };
+    $('#bJoin').onclick = async () => {
+      const c = ($('#iCode').value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (c.length < 4) { toast('Enter the room code your friend sent', 'err'); $('#iCode').focus(); return; }
+      saveName(); code = c; mode = 'client'; S = null; lastLogN = 0;
+      await joinNet(code); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
+      render();
+    };
+    $('#iCode').onkeydown = e => { if (e.key === 'Enter') $('#bJoin').click(); };
+    $('#bBots').onclick = () => {
+      saveName(); mode = 'local'; code = 'PRACTICE';
+      S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv);
+      const names = DE.shuffle(BOTS.slice()); const hues = DE.shuffle(HUES.filter(h => h !== myHue));
+      for (let i = 0; i < botN; i++) DE.addPlayer(S, 'bot' + i, names[i], hues[i], 1);
+      lastLogN = 0; prevHand = new Set(); DE.start(S); commit();
+    };
+    $('#bAddBot').onclick = () => { if (mode !== 'host' || !S) return; const used = S.p.map(p => p.n); const nm = BOTS.find(n => !used.includes(n)) || 'Bot'; const hu = HUES.find(h => !S.p.some(p => p.hu === h)) || 0; DE.addPlayer(S, 'bot' + rid(5), nm, hu, 1); commit(); };
+    $('#lPlayers').onclick = e => { const b = e.target.closest('[data-kick]'); if (!b || mode !== 'host') return; S.p.splice(+b.dataset.kick, 1); commit(); };
+    $('#bStart').onclick = () => { if (!isHost()) return; prevHand = new Set(); const e = DE.start(S); if (e) toast(e, 'err'); else commit(); };
+    $('#bCopy').onclick = () => { const t = window.__standalone ? location.origin + location.pathname + '#r-' + (code || '').toLowerCase() : (code || ''); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast(window.__standalone ? 'Invite link copied' : 'Room code copied: ' + t)).catch(() => toast('Room code: ' + t)); else toast('Room code: ' + t); };
+    $('#bLeave').onclick = leave;
+    $('#bMenu').onclick = async () => { const v = await pick({ title: 'Leave this game?', sub: mode === 'host' ? 'Another player will take over hosting.' : mode === 'local' ? 'This practice game will end.' : 'You can rejoin with the same room code from this tab.', buttons: [{ label: 'Leave', cls: 'pri', value: 1 }] }); if (v) leave(); };
+    $('#bEnd').onclick = endTurn;
+    $('#bMine').onclick = () => viewPlayer(seat());
+    $('#chips').onclick = e => { const b = e.target.closest('.chip'); if (b) viewPlayer(+b.dataset.p); };
+    $('#hand').onclick = e => { const b = e.target.closest('.hc'); if (b) onHandCard(+b.dataset.id); };
+    $('#bRules').onclick = $('#bRules2').onclick = showRules; $('#bLog').onclick = showHistory;
+    const cam = $('#bCam'); cam.onclick = () => { const v = !SCENE.auto; SCENE.setAuto(v); cam.setAttribute('aria-pressed', v); toast(v ? 'Camera follows the action' : 'Camera is yours: drag to orbit, scroll to zoom'); };
+    const snd = $('#bSnd'); snd.setAttribute('aria-pressed', SND.on); snd.onclick = () => { SND.on = !SND.on; ls.set('de-snd', SND.on ? '1' : '0'); snd.setAttribute('aria-pressed', SND.on); SND.ensure(); SND.play('tap'); };
+    $('#win').onclick = e => {
+      const id = e.target.id;
+      if (id === 'bAgain') {
+        if (mode === 'local') { prevHand = new Set(); DE.start(S); commit(); }
+        else { S.ph = 'lobby'; S.p.forEach(P => { P.h = []; P.b = []; P.s = []; }); S.deck = []; S.disc = []; S.pend = null; S.win = -1; commit(); }
+      }
+      if (id === 'bLook') $('#win').classList.remove('on');
+      if (id === 'bQuit') leave();
+    };
+    addEventListener('resize', () => { if (S && S.ph !== 'lobby' && mode !== 'menu') { const keep = prevHand; renderHand(); prevHand = keep; } });
+  }
+  async function leave() {
+    closeSheet(null); $('#win').classList.remove('on');
+    if (mode === 'host' || mode === 'client') await leaveNet();
+    mode = 'menu'; S = null; code = null;
+    try { history.replaceState(null, '', location.pathname); } catch (e) { try { location.hash = ''; } catch (e2) { } }
+    $('#joinHint').style.display = 'none';
+    render();
+  }
+  function showRules() {
+    pick({
+      title: 'How to play', closeLabel: 'Got it', html: `<div class="rules">
+      <p><b>Goal:</b> be the first to own <b>three complete property sets</b> of different colors.</p>
+      <h3>Your turn</h3><ul><li>Draw 2 cards (5 if your hand is empty).</li><li>Play up to <b>3 cards</b>: bank money, lay down properties, or play actions.</li><li>End your turn with no more than 7 cards; discard the extra.</li><li>Moving a wild card between your colors is free.</li></ul>
+      <h3>Money and paying</h3><ul><li>Money and action cards can be banked for their value. Properties can’t.</li><li>When you owe, pay from your bank and table properties, never from your hand. No change is given.</li><li>If you can’t cover it, you pay everything you have. The Rainbow Wild has no cash value.</li></ul>
+      <h3>Sets and rent</h3><ul><li>Each color needs a set size shown on its card (2 to 4). Rent grows with each card you own.</li><li>A two-color Rent card charges <b>every</b> player. The any-color Rent charges one player.</li><li>Double Rent doubles a Rent card you play and counts as a play. You can stack two.</li><li>House adds $3M, Hotel adds $4M, on complete sets (not Stations or Utilities).</li></ul>
+      <h3>Actions</h3><ul><li><b>Swipe:</b> take one property not in a complete set.</li><li><b>Swap:</b> trade one of your loose properties for one of theirs.</li><li><b>Hostile Takeover:</b> take a complete set, buildings included.</li><li><b>Collect Debt:</b> one player pays $5M. <b>Party Time!:</b> everyone pays $2M.</li><li><b>Payday:</b> draw 2 more cards.</li><li><b>Nope!:</b> cancel an action against you. Nopes can be Noped back.</li></ul>
+      <h3>Online</h3><p>Create a room and send the code to friends. The game keeps going if someone drops: after 20 seconds away, a bot plays their moves until they return.</p></div>`
+    });
+  }
+
+  window.__deDebug = () => ({ S, mode, seat: seat(), code, sheetKind, render });
+  // ---------------- boot ----------------
+  (async () => {
+    $('#loadmsg').textContent = 'Loading fonts';
+    try { await Promise.race([Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('700 16px "Nunito"'), document.fonts.load('800 16px "Nunito"')]), new Promise(r => setTimeout(r, 3500))]); } catch (e) { }
+    ART.reset();
+    $('#loadmsg').textContent = 'Building the city';
+    try { SCENE.init($('#stage')); }
+    catch (e) {
+      console.warn('3D unavailable', e);
+      window.SCENE = { layout() { }, focus() { }, setFocus() { }, setAuto() { }, burst() { }, coins() { }, react() { }, rollDie() { }, clearDice() { }, setMenu() { }, auto: false };
+      document.body.style.background = 'radial-gradient(circle at 50% 40%,#1f7a52,#0b2230)';
+    }
+    $('#loading').remove();
+    setupMenu(); render(); updateNetNote(); initRoom();
+  })();
+})();
