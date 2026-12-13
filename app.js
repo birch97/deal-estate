@@ -392,7 +392,7 @@
     if (!P.s.length) return '<p class="note">No properties yet.</p>';
     return '<div class="sv-row">' + P.s.map(s => {
       const ids = s.k.concat(s.h != null ? [s.h] : [], s.t != null ? [s.t] : []);
-      return `<div><p class="sv-h">${COL[s.c].n} ${Math.min(s.k.length, COL[s.c].sz)}/${COL[s.c].sz} · rent ${money(rentFor({ s: [s] }, s.c))}</p><div class="sv-set ${isFull(s) ? 'full' : ''}">${ids.map(id => `<button class="gc" ${wild && D[id].t === 'w' ? `data-w="${id}" title="Move this wild"` : 'tabindex="-1"'} style="background-image:url(${ART.faceURL(id)})" aria-label="${esc(cardName(id))}"></button>`).join('')}</div></div>`;
+      return `<div><p class="sv-h">${COL[s.c].n} ${Math.min(s.k.length, COL[s.c].sz)}/${COL[s.c].sz} · rent ${money(rentFor({ s: [s] }, s.c))}</p><div class="sv-set ${isFull(s) ? 'full' : ''}">${ids.map(id => `<button class="gc" ${wild && D[id].t === 'w' ? `data-w="${id}" title="Move this wild"` : 'tabindex="-1"'} style="background-image:url(${ART.faceURL(id)})${D[id].t === 'w' && !D[id].multi && D[id].cs[1] === s.c ? ';rotate:180deg' : ''}" aria-label="${esc(cardName(id))}"></button>`).join('')}</div></div>`;
     }).join('') + '</div>';
   }
   async function viewPlayer(i) {
@@ -528,8 +528,7 @@
     const ns = window.__netStatus || {}, wait = Date.now() - NET.joinedAt;
     const tip = window.__inApp ? ' You\u2019re in ' + window.__inApp + '\u2019s built-in browser, which can block this. Tap \u2022\u2022\u2022 and choose Open in browser (Safari), then join again.' : '';
     if (wait < 7000) return 'Looking for the host\u2026';
-    if (ns.state === 'p2p-failed' || ns.p2pFails) return 'Found the room, but can\u2019t link to the host\u2019s device. This network may block direct connections: try switching between Wi-Fi and cellular.' + tip;
-    if (ns.state !== 'ready') return 'Can\u2019t reach the room server yet. Check your connection.' + tip;
+    if (ns.state !== 'ready') return 'Can\u2019t reach the online relay yet. Check your connection.' + tip;
     return 'No host in room ' + code + ' yet. The host needs the game open on screen: if they switched apps to send the invite, ask them to come back to it.' + tip;
   }
   function renderLobby() {

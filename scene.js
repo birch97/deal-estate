@@ -171,9 +171,11 @@
       const ns = P.s.length;
       P.s.forEach((s, j) => {
         const sl = setSlot(j, ns), lx = sl.lx;
-        s.k.forEach((id, k) => { tgt[id] = { p: local(i, lx, sl.r0 - k * FAN).setY(0.01 + sl.y + k * CT * 1.5), q: qFor(yaw, true), hide: false, z: 's' + i + '-' + j + '-' + k + s.c }; });
+        // outer cards lie on top, so every card's colour header (its inner end) stays visible
+        const m = s.k.length + (s.h != null) + (s.t != null);
+        s.k.forEach((id, k) => { const fl = D[id].t === 'w' && !D[id].multi && D[id].cs[1] === s.c; tgt[id] = { p: local(i, lx, sl.r0 - k * FAN).setY(0.01 + sl.y + (m - 1 - k) * CT * 1.5), q: qFor(yaw + (fl ? Math.PI : 0), true), hide: false, z: 's' + i + '-' + j + '-' + k + s.c }; });
         let k2 = s.k.length;
-        [s.h, s.t].forEach(id => { if (id != null) { tgt[id] = { p: local(i, lx, sl.r0 - k2 * FAN).setY(0.01 + sl.y + k2 * CT * 1.5), q: qFor(yaw, true), hide: false, z: 'sb' + i + '-' + j + '-' + k2 }; k2++; } });
+        [s.h, s.t].forEach(id => { if (id != null) { tgt[id] = { p: local(i, lx, sl.r0 - k2 * FAN).setY(0.01 + sl.y + (m - 1 - k2) * CT * 1.5), q: qFor(yaw, true), hide: false, z: 'sb' + i + '-' + j + '-' + k2 }; k2++; } });
       });
     });
     // apply
