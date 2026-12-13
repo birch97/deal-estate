@@ -524,13 +524,21 @@
       <div class="row">${isHost() ? '<button class="pri" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>'}<button id="bLook">Look at the table</button><button id="bQuit">Leave</button></div>`;
     box.classList.add('on');
   }
+  function noHostText() {
+    const ns = window.__netStatus || {}, wait = Date.now() - NET.joinedAt;
+    const tip = window.__inApp ? ' You\u2019re in ' + window.__inApp + '\u2019s built-in browser, which can block this. Tap \u2022\u2022\u2022 and choose Open in browser (Safari), then join again.' : '';
+    if (wait < 7000) return 'Looking for the host\u2026';
+    if (ns.state === 'p2p-failed' || ns.p2pFails) return 'Found the room, but can\u2019t link to the host\u2019s device. This network may block direct connections: try switching between Wi-Fi and cellular.' + tip;
+    if (ns.state !== 'ready') return 'Can\u2019t reach the room server yet. Check your connection.' + tip;
+    return 'No host in room ' + code + ' yet. The host needs the game open on screen: if they switched apps to send the invite, ask them to come back to it.' + tip;
+  }
   function renderLobby() {
     $('#lCode').textContent = code || '';
     const host = mode === 'host';
     const list = S ? S.p : [];
     $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? '<span class="tagx">bot</span>' : ''}${host && P.bot ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
     const me = seat();
-    $('#lWait').textContent = !S ? (Date.now() - NET.joinedAt > 7000 ? 'No host found in room ' + code + ' yet. Check the code, or ask the host to open the room.' : 'Looking for the host…')
+    $('#lWait').textContent = !S ? noHostText()
       : host ? (list.length < 2 ? 'Waiting for friends to join. You can also add bots.' : 'Ready when you are.')
         : me < 0 ? (list.length >= 5 ? 'This room is full.' : 'Joining…') : 'Waiting for ' + (S.p.find(p => p.id === S.host) || { n: 'the host' }).n + ' to start.';
     const myP0 = S && S.p.find(p => p.id === myPid);
@@ -545,7 +553,7 @@
   function saveName() { myName = ($('#iName').value || '').trim().slice(0, 14) || ('Player ' + rid(2).toUpperCase()); $('#iName').value = myName; ls.set('de-name', myName); ls.set('de-hue', myHue); }
   function updateNetNote() {
     const ok = !!NET.room, n = $('#netNote');
-    n.textContent = ok ? (window.__standalone ? 'Online rooms ready. Host a game and send friends the invite link.' : 'Online rooms ready. Friends join with your room code.') : NET.failed ? (window.__standalone ? 'Online play couldn\u2019t load. Check your connection and reload. ' : '') + 'Online play isn\u2019t available in this view. Open the invite in a browser, signed in to claude.ai with the email the game was shared to. Bots still work here.' : 'Connecting to the online lobby…';
+    n.textContent = ok ? (window.__standalone ? 'Online rooms ready. Host a game and send friends the invite link.' + (window.__inApp ? ' Tip: you\u2019re in ' + window.__inApp + '\u2019s built-in browser. For a steadier connection tap \u2022\u2022\u2022 and open this page in Safari or Chrome.' : '') : 'Online rooms ready. Friends join with your room code.') : NET.failed ? (window.__standalone ? 'Online play couldn\u2019t load. Check your connection and reload. ' : '') + 'Online play isn\u2019t available in this view. Open the invite in a browser, signed in to claude.ai with the email the game was shared to. Bots still work here.' : 'Connecting to the online lobby…';
     $('#bCreate').disabled = !ok; $('#bJoin').disabled = !ok;
   }
   function setupMenu() {
