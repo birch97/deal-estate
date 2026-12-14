@@ -12,6 +12,10 @@
   const rid = n => { const a = 'abcdefghijkmnpqrstuvwxyz23456789'; let s = ''; for (let i = 0; i < n; i++) s += a[Math.random() * a.length | 0]; return s; };
   const hsl = h => 'hsl(' + (h | 0) + ' 72% 52%)';
   const money = v => '$' + v + 'M';
+  // Player names are the only text players share. Keep them clean (App Store guideline 1.2).
+  const BADW = /(f+u+c+k|sh[i1]+t|b[i1]+tch|c+u+n+t|d[i1]+ck|c[o0]ck|pu+ss+y|wh[o0]re|sl+u+t|n[i1]+gg|f+a+g|r+e+t+a+r+d|ass+h|bastard|porn|rape|nazi|hitler|kys|tits|penis|vagina)/i;
+  const cleanName = n => { n = String(n || '').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 14); return !n ? 'Player' : BADW.test(n.replace(/[\s._\-*0-9]/g, '') ) || BADW.test(n) ? 'Player' : n; };
+  const kicked = new Set();
 
   let myPid = ss.get('de-pid'); if (!myPid) { myPid = rid(10); ss.set('de-pid', myPid); }
   let myName = ls.get('de-name') || '';
@@ -100,8 +104,8 @@
       present.add(pid);
       if (pr.st && pr.st.code === code && typeof pr.st.v === 'number' && (pr.st.v > S.v || (pr.st.v === S.v && pid < myPid))) { yieldHost(pr.st); return; }
       let pi = S.p.findIndex(x => x.id === pid);
-      if (pi < 0 && S.ph === 'lobby' && pr.name && !pr.st) { if (DE.addPlayer(S, pid, pr.name, pr.hue, 0, pr.av)) { pi = S.p.length - 1; changed = true; } }
-      if (pi >= 0 && S.ph === 'lobby') { const P = S.p[pi]; const nm = String(pr.name || 'Player').slice(0, 14); if (P.n !== nm || P.hu !== (pr.hue | 0)) { P.n = nm; P.hu = pr.hue | 0; changed = true; } if (pr.av != null && (pr.av | 0) !== P.av && P.reqAv !== (pr.av | 0)) { P.reqAv = pr.av | 0; const a = DE.freeAvatar(S, pr.av, P); if (a !== P.av) { P.av = a; } changed = true; } }
+      if (pi < 0 && S.ph === 'lobby' && pr.name && !pr.st && !kicked.has(pid)) { if (DE.addPlayer(S, pid, cleanName(pr.name), pr.hue, 0, pr.av)) { pi = S.p.length - 1; changed = true; } }
+      if (pi >= 0 && S.ph === 'lobby') { const P = S.p[pi]; const nm = cleanName(pr.name); if (P.n !== nm || P.hu !== (pr.hue | 0)) { P.n = nm; P.hu = pr.hue | 0; changed = true; } if (pr.av != null && (pr.av | 0) !== P.av && P.reqAv !== (pr.av | 0)) { P.reqAv = pr.av | 0; const a = DE.freeAvatar(S, pr.av, P); if (a !== P.av) { P.av = a; } changed = true; } }
       if (pi >= 0 && S.p[pi].away) { S.p[pi].away = 0; changed = true; }
       const acts = Array.isArray(pr.act) ? pr.act : [];
       for (const a of acts) {
@@ -416,6 +420,7 @@
     $('#menu').style.display = mode === 'menu' ? 'block' : 'none'; SCENE.setMenu && SCENE.setMenu(mode === 'menu');
     $('#lobby').style.display = mode !== 'menu' && (!S || S.ph === 'lobby') ? 'grid' : 'none';
     $('#hud').classList.toggle('on', !!inGame && mode !== 'menu');
+    if (window.ADS) ADS.screen(mode === 'menu' ? 'menu' : inGame ? 'game' : 'lobby');
     if (mode === 'menu') { SCENE.layout(null, 0, {}); return; }
     if (!S || S.ph === 'lobby') { renderLobby(); SCENE.layout(S, Math.max(me, 0), {}); return; }
     $('#roomtag').textContent = mode === 'local' ? 'Practice' : 'Room ' + code;
@@ -516,10 +521,13 @@
     die.addEventListener('pointerup', end); die.addEventListener('pointercancel', () => { st = null; die.style.transform = ''; });
     die.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doRoll(); } });
   }
+  let lastOver = '';
   function renderWin() {
     const box = $('#win');
     if (S.ph !== 'over') { box.classList.remove('on'); return; }
     const W = S.p[S.win]; const me = seat();
+    const ok = S.code + ':' + S.win + ':' + (S.log.length ? S.log[S.log.length - 1].n : 0);
+    if (ok !== lastOver) { lastOver = ok; if (window.ADS) ADS.gameOver(); }
     $('#winIn').innerHTML = `<h1>${S.win === me ? 'You win!' : esc(W.n) + ' wins!'}</h1><p class="tag" style="margin:0">Three complete sets: ${fullColors(W).map(c => COL[c].n).join(', ')}.</p>
       <div class="row">${isHost() ? '<button class="pri" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>'}<button id="bLook">Look at the table</button><button id="bQuit">Leave</button></div>`;
     box.classList.add('on');
@@ -535,7 +543,7 @@
     $('#lCode').textContent = code || '';
     const host = mode === 'host';
     const list = S ? S.p : [];
-    $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? '<span class="tagx">bot</span>' : ''}${host && P.bot ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
+    $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? '<span class="tagx">bot</span>' : ''}${host && P.id !== myPid ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
     const me = seat();
     $('#lWait').textContent = !S ? noHostText()
       : host ? (list.length < 2 ? 'Waiting for friends to join. You can also add bots.' : 'Ready when you are.')
@@ -549,7 +557,7 @@
 
   // ---------------- menu & flows ----------------
   function genCode() { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += a[Math.random() * a.length | 0]; return s; }
-  function saveName() { myName = ($('#iName').value || '').trim().slice(0, 14) || ('Player ' + rid(2).toUpperCase()); $('#iName').value = myName; ls.set('de-name', myName); ls.set('de-hue', myHue); }
+  function saveName() { myName = ($('#iName').value || '').trim().slice(0, 14) || ('Player ' + rid(2).toUpperCase()); myName = cleanName(myName); if (myName === 'Player') myName = 'Player ' + rid(2).toUpperCase(); $('#iName').value = myName; ls.set('de-name', myName); ls.set('de-hue', myHue); }
   function updateNetNote() {
     const ok = !!NET.room, n = $('#netNote');
     n.textContent = ok ? (window.__standalone ? 'Online rooms ready. Host a game and send friends the invite link.' + (window.__inApp ? ' Tip: you\u2019re in ' + window.__inApp + '\u2019s built-in browser. For a steadier connection tap \u2022\u2022\u2022 and open this page in Safari or Chrome.' : '') : 'Online rooms ready. Friends join with your room code.') : NET.failed ? (window.__standalone ? 'Online play couldn\u2019t load. Check your connection and reload. ' : '') + 'Online play isn\u2019t available in this view. Open the invite in a browser, signed in to claude.ai with the email the game was shared to. Bots still work here.' : 'Connecting to the online lobby…';
@@ -557,6 +565,15 @@
   }
   function setupMenu() {
     $('#iName').value = myName;
+    {
+      const C = window.DE_CONFIG || {}, nat = window.ADS && ADS.native;
+      if (nat && C.privacyUrl) $('#aPriv').href = C.privacyUrl;
+      if (nat && C.supportUrl) $('#aSupport').href = C.supportUrl;
+      if (nat) $('#bCopy').textContent = 'Share invite link';
+      const pc = $('#bPrivChoices'); pc.onclick = () => ADS.privacyChoices();
+      const showPc = () => { pc.hidden = !(window.ADS && ADS.hasPrivacyOptions); };
+      showPc(); addEventListener('de-ads-ready', showPc);
+    }
     const av = () => { const a = $('#mAv'); a.src = avImg(myAv); a.style.borderColor = hsl(myHue); $('#avName').textContent = AV.LIST[myAv].name + ' \u00b7 ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv)); };
     $('#avPick').innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="false" title="${esc(d.name)}" aria-label="${esc(d.name)}"><img alt="" src="${avImg(i)}"></button>`).join('');
     $('#avPick').onclick = e => { const b = e.target.closest('button'); if (!b) return; myAv = +b.dataset.av; ls.set('de-av', myAv); av(); SND.play('tap'); };
@@ -596,9 +613,13 @@
       lastLogN = 0; prevHand = new Set(); DE.start(S); commit();
     };
     $('#bAddBot').onclick = () => { if (mode !== 'host' || !S) return; const used = S.p.map(p => p.n); const nm = BOTS.find(n => !used.includes(n)) || 'Bot'; const hu = HUES.find(h => !S.p.some(p => p.hu === h)) || 0; DE.addPlayer(S, 'bot' + rid(5), nm, hu, 1); commit(); };
-    $('#lPlayers').onclick = e => { const b = e.target.closest('[data-kick]'); if (!b || mode !== 'host') return; S.p.splice(+b.dataset.kick, 1); commit(); };
+    $('#lPlayers').onclick = e => { const b = e.target.closest('[data-kick]'); if (!b || mode !== 'host') return; const P = S.p[+b.dataset.kick]; if (!P || P.id === myPid) return; if (!P.bot) kicked.add(P.id); S.p.splice(+b.dataset.kick, 1); commit(); };
     $('#bStart').onclick = () => { if (!isHost()) return; prevHand = new Set(); const e = DE.start(S); if (e) toast(e, 'err'); else commit(); };
-    $('#bCopy').onclick = () => { const t = window.__standalone ? location.origin + location.pathname + '#r-' + (code || '').toLowerCase() : (code || ''); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast(window.__standalone ? 'Invite link copied' : 'Room code copied: ' + t)).catch(() => toast('Room code: ' + t)); else toast('Room code: ' + t); };
+    $('#bCopy').onclick = async () => {
+      const base = (window.ADS && ADS.native && window.DE_CONFIG && DE_CONFIG.publicUrl) || (location.origin + location.pathname);
+      const t = window.__standalone ? base + '#r-' + (code || '').toLowerCase() : (code || '');
+      if (window.ADS && ADS.native && navigator.share) { try { await navigator.share({ title: 'Deal Estate', text: 'Join my Deal Estate room ' + code + '!', url: t }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast(window.__standalone ? 'Invite link copied' : 'Room code copied: ' + t)).catch(() => toast('Room code: ' + t)); else toast('Room code: ' + t); };
     $('#bLeave').onclick = leave;
     $('#bMenu').onclick = async () => { const v = await pick({ title: 'Leave this game?', sub: mode === 'host' ? 'Another player will take over hosting.' : mode === 'local' ? 'This practice game will end.' : 'You can rejoin with the same room code from this tab.', buttons: [{ label: 'Leave', cls: 'pri', value: 1 }] }); if (v) leave(); };
     $('#bEnd').onclick = endTurn;
@@ -608,8 +629,9 @@
     $('#bRules').onclick = $('#bRules2').onclick = showRules; $('#bLog').onclick = showHistory;
     const cam = $('#bCam'); cam.onclick = () => { const v = !SCENE.auto; SCENE.setAuto(v); cam.setAttribute('aria-pressed', v); toast(v ? 'Camera follows the action' : 'Camera is yours: drag to orbit, scroll to zoom'); };
     const snd = $('#bSnd'); snd.setAttribute('aria-pressed', SND.on); snd.onclick = () => { SND.on = !SND.on; ls.set('de-snd', SND.on ? '1' : '0'); snd.setAttribute('aria-pressed', SND.on); SND.ensure(); SND.play('tap'); };
-    $('#win').onclick = e => {
+    $('#win').onclick = async e => {
       const id = e.target.id;
+      if ((id === 'bAgain' || id === 'bQuit') && window.ADS) await ADS.breakpoint();   // natural break: at most one full-screen ad
       if (id === 'bAgain') {
         if (mode === 'local') { prevHand = new Set(); DE.start(S); commit(); }
         else { S.ph = 'lobby'; S.p.forEach(P => { P.h = []; P.b = []; P.s = []; }); S.deck = []; S.disc = []; S.pend = null; S.win = -1; commit(); }
