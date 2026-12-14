@@ -15,11 +15,13 @@ window.DE_CONFIG = {
   relayUser: '',
   relayPass: '',
 
-  // Ads (iOS app only; the website never shows ads). These are Google's official TEST ids,
+  // Ads (iOS app only; the website never shows ads). Off for now: see `enabled` below. The ids are Google's official TEST ids,
   // which always serve test ads. Replace them with your real AdMob ids before submitting,
   // and set the same app id as GADApplicationIdentifier in ios/App/App/Info.plist.
   ads: {
-    enabled: true,
+    // MASTER SWITCH. false = no ads of any kind (not even test ads), and no consent or tracking prompts.
+    // Flip to true when you're ready to launch with ads.
+    enabled: false,
     testing: true,                                         // set to false for the App Store build
     appId: 'ca-app-pub-3940256099942544~1458002511',
     banner: 'ca-app-pub-3940256099942544/2934735716',

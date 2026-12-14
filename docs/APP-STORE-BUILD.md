@@ -21,7 +21,7 @@ In Xcode, select the **App** target, then **Signing & Capabilities**: pick your 
 
 ## Before you submit (checklist)
 
-1. **Real ad ids.** In `config.js` set `ads.testing` to `false` and put your AdMob app id and ad unit ids in `ads.appId`, `ads.banner` and `ads.interstitial`. Put the same app id in `ios/App/App/Info.plist` under `GADApplicationIdentifier`. The ids committed now are Google's public test ids.
+1. **Turn ads on and use real ad ids.** Ads ship switched off. In `config.js` set `ads.enabled` to `true` and `ads.testing` to `false` and put your AdMob app id and ad unit ids in `ads.appId`, `ads.banner` and `ads.interstitial`. Put the same app id in `ios/App/App/Info.plist` under `GADApplicationIdentifier`. The ids committed now are Google's public test ids.
 2. **Consent message.** In AdMob → Privacy & messaging, create a GDPR message (for EEA, UK and Switzerland players) and an IDFA explainer message, and publish them. The app already asks for consent first, then shows Apple's tracking prompt, then loads ads.
 3. **Own relay** (strongly recommended, see `BACKEND.md`). Put its address first in `config.js` → `relays`.
 4. **Support email.** Add one to `support.html` (there's a TODO comment), and make sure `privacy.html` and `support.html` are live on GitHub Pages.
