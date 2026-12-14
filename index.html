@@ -2,17 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0b2230">
 <meta property="og:title" content="Deal Estate">
 <meta property="og:description" content="A 3D online property card game for 2 to 5 players. Join my room!">
 <title>Deal Estate</title>
 <meta name="claude:search" content="Deal Estate is an online multiplayer property-trading card game for 2 to 5 players, played on an animated 3D table in a night-time city. Players bank money, collect colored property sets, charge rent, swipe and swap properties and counter with Nope cards; first to three complete sets wins. Friends join a room by code or link, or you can practice against bots.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+<meta name="format-detection" content="telephone=no">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="vendor/fonts/fonts.css">
 <style>
-:root{color-scheme:dark;--ink:#1d1a16;--paper:#fffaf0;--paper2:#f3ead6;--red:#d83a3f;--red2:#a92a2f;--gold:#f4c860;--teal:#0b2230;--line:#dcd2bb;--muted:#6f675a;--fd:"Lilita One","Arial Black",sans-serif;--ft:"Nunito","Segoe UI",Arial,sans-serif}
+:root{--ad-h:0px;color-scheme:dark;--ink:#1d1a16;--paper:#fffaf0;--paper2:#f3ead6;--red:#d83a3f;--red2:#a92a2f;--gold:#f4c860;--teal:#0b2230;--line:#dcd2bb;--muted:#6f675a;--fd:"Lilita One","Arial Black",sans-serif;--ft:"Nunito","Segoe UI",Arial,sans-serif}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;-webkit-text-size-adjust:100%;overflow:hidden;background:var(--teal);color:#fff;font:16px/1.45 var(--ft);-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 button{font:inherit;cursor:pointer;border:0;border-radius:14px;min-height:44px;padding:0 18px;font-weight:800;color:var(--ink);background:var(--paper);transition:transform .12s,box-shadow .12s,background .12s}
@@ -151,7 +152,11 @@ label.l{font-weight:800;font-size:14px;color:var(--muted);display:block;margin-b
 }
 
 /* --- title screen --- */
-#menu{display:block;padding:0;background:none;overflow:auto}
+#menu{display:block;padding:0 0 var(--ad-h);background:none;overflow:auto}
+#lobby{padding-bottom:calc(16px + var(--ad-h))}
+.m-wrap{padding-top:max(clamp(20px,5vw,72px),env(safe-area-inset-top))!important}
+.m-legal{order:7;margin:4px 0 0;font-size:13px;opacity:.75;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.m-legal a,.m-legal button{color:#fff;text-decoration:underline;background:none;border:0;padding:0;min-height:32px;font:inherit;font-weight:700;box-shadow:none}
 .m-vig{position:fixed;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(4,12,18,.92) 0%,rgba(4,12,18,.7) 38%,rgba(4,12,18,.1) 70%,rgba(4,12,18,.45) 100%),linear-gradient(0deg,rgba(4,12,18,.85),transparent 30%)}
 .m-wrap{position:relative;min-height:100%;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:center;gap:24px;padding:clamp(20px,5vw,72px);max-width:1400px;margin:0 auto}
 .m-title{font-size:clamp(64px,10.5vw,150px);line-height:.86;display:grid;margin:0 0 14px;color:#f4c860;text-shadow:0 2px 0 #ffe7a3,0 7px 0 #5e0f1c,0 20px 34px rgba(0,0,0,.65)}
@@ -289,6 +294,7 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
       <div id="status"></div>
       <button id="bMine" class="ghost">My table</button>
       <button id="bEnd" class="pri">End turn</button>
+      <button id="bRes" class="pri" style="display:none">Results</button>
     </div>
   </div>
 </div>
@@ -307,6 +313,7 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
         <button id="bRules2" class="mb slim"><b>How to play</b></button>
       </nav>
       <p id="netNote" class="m-net">Connecting to the online lobby&hellip;</p>
+      <p class="m-legal"><a id="aPriv" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a><a id="aSupport" href="support.html" target="_blank" rel="noopener">Support</a><button id="bPrivChoices" type="button" hidden>Privacy choices</button></p>
     </div>
     <div class="m-right">
       <div class="m-fan" id="mFan"></div>
@@ -345,15 +352,17 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
   window.addEventListener('unhandledrejection', e => { const r = e.reason; if (r && (r.code || r.name === 'AbortError')) return; show((r && r.message) || r); });
 }
 </script>
-<script src="https://cdn.jsdelivr.net/npm/mqtt@5.17.0/dist/mqtt.min.js"></script>
+<script src="config.js"></script>
+<script src="ads.js"></script>
+<script src="vendor/mqtt.min.js"></script>
 <script src="net-relay.js"></script>
 <script src="engine.js"></script>
 <script>
 {
   const s = document.createElement('script');
-  s.src = 'https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js';
+  s.src = 'vendor/three.min.js';
   s.onload = () => { const a = document.createElement('script'); a.src = 'art.js'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
-  s.onerror = () => { document.getElementById('loadmsg').textContent = 'Could not load the 3D engine. Check your connection and reload.'; };
+  s.onerror = () => { document.getElementById('loadmsg').textContent = 'Could not load the 3D engine. Please restart the game.'; };
   document.body.appendChild(s);
 }
 </script>

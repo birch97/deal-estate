@@ -1,0 +1,13 @@
+{
+  "appId": "com.dealestate.game",
+  "appName": "Deal Estate",
+  "webDir": "www",
+  "backgroundColor": "#0b2230",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b2230",
+    "scrollEnabled": false,
+    "allowsLinkPreview": false,
+    "preferredContentMode": "mobile"
+  }
+}

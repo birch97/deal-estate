@@ -1,0 +1,21 @@
+{
+  "name": "deal-estate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deal Estate: a 3D property card game for 2 to 5 players. Web build and iOS app.",
+  "scripts": {
+    "build": "node scripts/build-web.mjs",
+    "check:brand": "node scripts/check-brand.mjs",
+    "ios:sync": "npm run build && npx cap sync ios",
+    "ios:open": "npx cap open ios",
+    "ios:icons": "npx @capacitor/assets generate --ios --iconBackgroundColor '#0b2230' --splashBackgroundColor '#0b2230'"
+  },
+  "dependencies": {
+    "@capacitor-community/admob": "9.0.1",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/ios": "9.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0"
+  }
+}
