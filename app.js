@@ -416,6 +416,7 @@
     $('#menu').style.display = mode === 'menu' ? 'block' : 'none'; SCENE.setMenu && SCENE.setMenu(mode === 'menu');
     $('#lobby').style.display = mode !== 'menu' && (!S || S.ph === 'lobby') ? 'grid' : 'none';
     $('#hud').classList.toggle('on', !!inGame && mode !== 'menu');
+    if (!S || S.ph !== 'over' || mode === 'menu') { $('#win').classList.remove('on'); winHidden = false; }
     if (mode === 'menu') { SCENE.layout(null, 0, {}); return; }
     if (!S || S.ph === 'lobby') { renderLobby(); SCENE.layout(S, Math.max(me, 0), {}); return; }
     $('#roomtag').textContent = mode === 'local' ? 'Practice' : 'Room ' + code;
@@ -516,9 +517,12 @@
     die.addEventListener('pointerup', end); die.addEventListener('pointercancel', () => { st = null; die.style.transform = ''; });
     die.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doRoll(); } });
   }
+  let winHidden = false;   // set by "Look at the table"; the Results button brings the panel back
   function renderWin() {
     const box = $('#win');
-    if (S.ph !== 'over') { box.classList.remove('on'); return; }
+    $('#bRes').style.display = S.ph === 'over' && winHidden ? '' : 'none';
+    if (S.ph !== 'over') { box.classList.remove('on'); winHidden = false; return; }
+    if (winHidden) { box.classList.remove('on'); return; }
     const W = S.p[S.win]; const me = seat();
     $('#winIn').innerHTML = `<h1>${S.win === me ? 'You win!' : esc(W.n) + ' wins!'}</h1><p class="tag" style="margin:0">Three complete sets: ${fullColors(W).map(c => COL[c].n).join(', ')}.</p>
       <div class="row">${isHost() ? '<button class="pri" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>'}<button id="bLook">Look at the table</button><button id="bQuit">Leave</button></div>`;
@@ -602,6 +606,7 @@
     $('#bLeave').onclick = leave;
     $('#bMenu').onclick = async () => { const v = await pick({ title: 'Leave this game?', sub: mode === 'host' ? 'Another player will take over hosting.' : mode === 'local' ? 'This practice game will end.' : 'You can rejoin with the same room code from this tab.', buttons: [{ label: 'Leave', cls: 'pri', value: 1 }] }); if (v) leave(); };
     $('#bEnd').onclick = endTurn;
+    $('#bRes').onclick = () => { winHidden = false; if (S) renderWin(); };
     $('#bMine').onclick = () => viewPlayer(seat());
     $('#chips').onclick = e => { const b = e.target.closest('.chip'); if (b) viewPlayer(+b.dataset.p); };
     $('#hand').onclick = e => { const b = e.target.closest('.hc'); if (b) onHandCard(+b.dataset.id); };
@@ -610,11 +615,11 @@
     const snd = $('#bSnd'); snd.setAttribute('aria-pressed', SND.on); snd.onclick = () => { SND.on = !SND.on; ls.set('de-snd', SND.on ? '1' : '0'); snd.setAttribute('aria-pressed', SND.on); SND.ensure(); SND.play('tap'); };
     $('#win').onclick = e => {
       const id = e.target.id;
-      if (id === 'bAgain') {
+      if (id === 'bAgain' && isHost() && S && S.ph === 'over') {
         if (mode === 'local') { prevHand = new Set(); DE.start(S); commit(); }
-        else { S.ph = 'lobby'; S.p.forEach(P => { P.h = []; P.b = []; P.s = []; }); S.deck = []; S.disc = []; S.pend = null; S.win = -1; commit(); }
+        else { S.ph = 'lobby'; S.p.forEach(P => { P.h = []; P.b = []; P.s = []; }); S.deck = []; S.disc = []; S.pend = null; S.win = -1; S.roll = null; S.turn = 0; S.plays = 0; prevHand = new Set(); commit(); }
       }
-      if (id === 'bLook') $('#win').classList.remove('on');
+      if (id === 'bLook') { winHidden = true; renderWin(); }
       if (id === 'bQuit') leave();
     };
     addEventListener('resize', () => { if (S && S.ph !== 'lobby' && mode !== 'menu') { const keep = prevHand; renderHand(); prevHand = keep; } });
