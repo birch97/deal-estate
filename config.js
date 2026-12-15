@@ -12,9 +12,9 @@ window.DE_CONFIG = {
   // REQUIRED before an App Store submission (Apple guideline 1.2 needs published contact information and a way
   // to report abuse). Until `email` is set, the Report buttons open the support page instead of an email.
   contact: {
-    developer: '',   // your full name, or your company's legal name, e.g. 'Alex Example'
-    email: '',       // a support inbox you check daily, e.g. 'dealestate.support@gmail.com'
-    country: '',     // where you are based, e.g. 'United States' (shown in the privacy policy)
+    developer: 'Alexander Dascenzo',   // your full name, or your company's legal name, e.g. 'Alex Example'
+    email: 'dealestateonline@gmail.com',       // a support inbox you check daily, e.g. 'dealestate.support@gmail.com'
+    country: 'the United States',     // where you are based, e.g. 'United States' (shown in the privacy policy)
   },
 
   // Room relays (MQTT over secure WebSockets). The two public test brokers work for friends-and-family play,
