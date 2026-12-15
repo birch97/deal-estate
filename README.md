@@ -2,6 +2,7 @@
 
 A 3D online property card game for 2 to 5 players, playable in any modern browser.
 
+- Quick Play: get matched with other players online. A countdown starts once a second player is found, and bots fill any empty seats.
 - Host a game, send friends the invite link, and play together from anywhere.
 - Online rooms go through MQTT relays over secure WebSockets, so players can be on any network in any country. There is no server to run. Every message is encrypted end to end with a key made from the room code, and the relay only sees an opaque topic id. Relays are set in `config.js`.
 - Practice offline against bots.

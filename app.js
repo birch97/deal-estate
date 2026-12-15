@@ -33,6 +33,9 @@
   let lastLogN = 0, prevHand = new Set(), lastErrN = 0;
   const seat = () => S ? S.p.findIndex(p => p.id === myPid) : -1;
   const isHost = () => mode === 'host' || mode === 'local';
+  // Quick Play: qp is the search / countdown / joining state shown on the #qp screen; S.qp marks a Quick Play game.
+  const QPC = Object.assign({ countdownSec: 12, tableSize: 4, botLevel: 'medium', dropTakeoverSec: 10 }, (window.DE_CONFIG || {}).quickPlay || {});
+  let qp = null;
 
   // ---------------- sound ----------------
   const SND = {
@@ -76,7 +79,7 @@
   window.onDEContextLost = () => toast('Graphics paused by the device. Close other tabs or reload if the table stays frozen.', 'err');
 
   // ---------------- network ----------------
-  const NET = { room: null, nr: null, failed: false, peers: [], unsub: [], acts: [], actN: +(ss.get('de-actn') || 0), hostSeen: 0, lastSeen: {}, joinedAt: 0 };
+  const NET = { room: null, nr: null, failed: false, peers: [], unsub: [], acts: [], quit: new Set(), actN: +(ss.get('de-actn') || 0), hostSeen: 0, lastSeen: {}, joinedAt: 0 };
   async function initRoom() {
     if (window.__mockRoom) { NET.room = window.__mockRoom; updateNetNote(); return; }
     if (!window.claude || !window.claude.use) { NET.failed = true; updateNetNote(); return; }
@@ -95,12 +98,12 @@
   async function leaveNet() {
     NET.unsub.forEach(f => { try { f(); } catch (e) { } }); NET.unsub = [];
     if (NET.nr) { const nr = NET.nr; NET.nr = null; try { await nr.presence({ rc: null, st: null, act: null, chat: null }); } catch (e) { } if (nr !== NET.room && nr.leave) nr.leave().catch(() => { }); }
-    NET.peers = []; NET.acts = [];
+    NET.peers = []; NET.acts = []; NET.quit.clear();
   }
   function onPeers(ch) {
     if (!code) return;
     NET.peers = ch.peers.filter(p => p.presence && p.presence.rc === code && p.kind !== 'agent');
-    const now = Date.now(); NET.peers.forEach(p => { if (p.presence.pid) NET.lastSeen[p.presence.pid] = now; });
+    const now = Date.now(); NET.peers.forEach(p => { if (p.presence.pid) NET.lastSeen[p.presence.pid] = now; if (p.presence.quit === code && typeof p.presence.pid === 'string') NET.quit.add(p.presence.pid); });
     chatOnPeers();
     if (mode === 'host') hostOnPeers(); else if (mode === 'client') clientOnPeers();
   }
@@ -113,7 +116,7 @@
       present.add(pid);
       if (pr.st && pr.st.code === code && typeof pr.st.v === 'number' && (pr.st.v > S.v || (pr.st.v === S.v && pid < myPid))) { yieldHost(pr.st); return; }
       let pi = S.p.findIndex(x => x.id === pid);
-      if (pi < 0 && S.ph === 'lobby' && pr.name && !pr.st && !kicked.has(pid)) { if (DE.addPlayer(S, pid, cleanName(pr.name), pr.hue, 0, pr.av)) { pi = S.p.length - 1; changed = true; } }
+      if (pi < 0 && S.ph === 'lobby' && pr.name && !pr.st && !kicked.has(pid) && (!S.qp || S.qp.ids.includes(pid))) { if (DE.addPlayer(S, pid, cleanName(pr.name), pr.hue, 0, pr.av)) { pi = S.p.length - 1; changed = true; } }
       if (pi >= 0 && S.ph === 'lobby') { const P = S.p[pi]; const nm = cleanName(pr.name); if (P.n !== nm || P.hu !== (pr.hue | 0)) { P.n = nm; P.hu = pr.hue | 0; changed = true; } if (pr.av != null && (pr.av | 0) !== P.av && P.reqAv !== (pr.av | 0)) { P.reqAv = pr.av | 0; const a = DE.freeAvatar(S, pr.av, P); if (a !== P.av) { P.av = a; } changed = true; } }
       if (pi >= 0 && S.p[pi].away) { S.p[pi].away = 0; changed = true; }
       const acts = Array.isArray(pr.act) ? pr.act : [];
@@ -123,9 +126,18 @@
         if (pi >= 0) { const e = DE.apply(S, pi, a.a); if (e) S.err = { pid, n, e }; }
       }
     }
+    if (S.ph !== 'lobby') NET.quit.forEach(pid => { if (botTakeover(pid)) changed = true; });
     if (S.ph === 'lobby') { const b = S.p.length; S.p = S.p.filter(P => P.bot || present.has(P.id)); if (S.p.length !== b) changed = true; }
     else S.p.forEach(P => { if (!P.bot && !present.has(P.id) && !P.away) { P.away = 1; changed = true; } });
     if (changed) commit();
+  }
+  // A player who left a running game for good: a bot plays their seat from now on, so the game carries on.
+  function botTakeover(pid) {
+    const pi = S.p.findIndex(P => P.id === pid); const P = S.p[pi];
+    if (!P || P.bot || S.ph === 'lobby' || S.ph === 'over') return false;
+    P.bot = 1; P.lv = QPC.botLevel; P.away = 0; P.left = 1;
+    S.ln++; S.log.push({ n: S.ln, m: P.n + ' left. A bot took over their seat', p: pi, k: 'left', x: 0 }); if (S.log.length > 7) S.log.shift();
+    return true;
   }
   function clientOnPeers() {
     let best = null;
@@ -189,14 +201,14 @@
     const P = S.p[pi]; if (!P) return false; if (P.bot) return true;
     if (mode === 'local') return P.id !== myPid;
     if (P.id === myPid) return false;
-    return !!P.away && Date.now() - (NET.lastSeen[P.id] || 0) > 20000;
+    return !!P.away && Date.now() - (NET.lastSeen[P.id] || 0) > (S.qp ? QPC.dropTakeoverSec * 1000 : 20000);
   }
   setInterval(() => {
     if (!isHost() || !S || (S.ph !== 'play' && S.ph !== 'roll') || Date.now() < botNext) return;
     const who = S.ph === 'roll' ? DE.rollWaiting(S) : S.pend ? waiting(S).map(w => w.who) : [S.turn];
     for (const pi of [...new Set(who)]) {
       if (!isAuto(pi)) continue;
-      const m = DE.botMove(S, pi); if (!m) continue;
+      const m = DE.botMove(S, pi, S.p[pi].lv || (S.qp ? QPC.botLevel : undefined)); if (!m) continue;
       const e = DE.apply(S, pi, m);
       if (e) { console.warn('bot move refused', e, m); if (!S.pend && S.turn === pi) DE.apply(S, pi, { k: 'end', disc: S.p[pi].h.slice(0, Math.max(0, S.p[pi].h.length - 7)) }); }
       commit(); botNext = Date.now() + (S.ph === 'roll' ? 1100 : S.pend ? 800 : 1050); return;
@@ -540,13 +552,16 @@
     const me = seat();
     const inGame = S && S.ph !== 'lobby';
     $('#menu').style.display = mode === 'menu' ? 'block' : 'none'; SCENE.setMenu && SCENE.setMenu(mode === 'menu');
-    $('#lobby').style.display = mode !== 'menu' && (!S || S.ph === 'lobby') ? 'grid' : 'none';
+    const qpOn = mode === 'qp' || (!!qp && mode !== 'menu' && (!S || S.ph === 'lobby')) || (S && S.qp && S.ph === 'lobby' && mode !== 'menu');
+    $('#qp').style.display = qpOn ? 'grid' : 'none';
+    $('#lobby').style.display = !qpOn && mode !== 'menu' && (!S || S.ph === 'lobby') ? 'grid' : 'none';
     $('#hud').classList.toggle('on', !!inGame && mode !== 'menu');
     if (!S || S.ph !== 'over' || mode === 'menu') { $('#win').classList.remove('on'); winHidden = false; }
-    if (window.ADS) ADS.screen(mode === 'menu' ? 'menu' : inGame ? 'game' : 'lobby');
+    if (window.ADS) ADS.screen(mode === 'menu' || mode === 'qp' ? 'menu' : inGame ? 'game' : 'lobby');
     if (mode === 'menu') { SCENE.layout(null, 0, {}); return; }
+    if (qpOn) { renderQp(); SCENE.layout(null, 0, {}); return; }
     if (!S || S.ph === 'lobby') { renderLobby(); SCENE.layout(S, Math.max(me, 0), {}); return; }
-    $('#roomtag').textContent = mode === 'local' ? 'Practice' : 'Room ' + code;
+    $('#roomtag').textContent = mode === 'local' ? 'Practice' : S.qp ? 'Quick Play' : 'Room ' + code;
     SCENE.layout(S, me, { spectator: me < 0 });
     const w = waiting(S); SCENE.setFocus(w.length ? w[0].who : S.turn);
     processLog();
@@ -623,7 +638,7 @@
     $('#rTitle').textContent = R.round > 1 ? 'Tie! Roll again' : 'Roll for first turn';
     $('#rList').innerHTML = S.p.map((P, i) => {
       const inR = R.need.includes(i); const v = inR ? R.r[i] : (R.prev ? R.prev[i] : null);
-      return `<li class="${inR ? (R.round > 1 ? 'tie' : '') : 'out'}"><span style="color:${hsl(P.hu)}">\u25CF</span>${esc(P.n)}<b>${v != null ? v : '\u2026'}</b></li>`;
+      return `<li class="${inR ? (R.round > 1 ? 'tie' : '') : 'out'}"><span style="color:${hsl(P.hu)}">\u25CF</span>${esc(P.n)}${P.bot ? ' <small style="opacity:.7">bot</small>' : ''}<b>${v != null ? v : '\u2026'}</b></li>`;
     }).join('');
     const mine = wait.includes(me) && !rolling;
     const die = $('#rDie'); die.style.display = wait.includes(me) || rolling ? '' : 'none';
@@ -655,7 +670,7 @@
     const ok = S.code + ':' + S.win + ':' + (S.log.length ? S.log[S.log.length - 1].n : 0);
     if (ok !== lastOver) { lastOver = ok; if (window.ADS) ADS.gameOver(); }
     $('#winIn').innerHTML = `<h1>${S.win === me ? 'You win!' : esc(W.n) + ' wins!'}</h1><p class="tag" style="margin:0">Three complete sets: ${fullColors(W).map(c => COL[c].n).join(', ')}.</p>
-      <div class="row">${isHost() ? '<button class="pri" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>'}<button id="bLook">Look at the table</button><button id="bQuit">Leave</button></div>`;
+      <div class="row">${S.qp ? '<button class="pri" id="bQpAgain">Find another game</button>' : isHost() ? '<button class="pri" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>'}<button id="bLook">Look at the table</button><button id="bQuit">Leave</button></div>`;
     box.classList.add('on');
   }
   function noHostText() {
@@ -687,7 +702,7 @@
   function updateNetNote() {
     const ok = !!NET.room, n = $('#netNote');
     n.textContent = ok ? (window.__standalone ? 'Online rooms ready. Host a game and send friends the invite link.' + (window.__inApp ? ' Tip: you\u2019re in ' + window.__inApp + '\u2019s built-in browser. For a steadier connection tap \u2022\u2022\u2022 and open this page in Safari or Chrome.' : '') : 'Online rooms ready. Friends join with your room code.') : NET.failed ? (window.__standalone ? 'Online play couldn\u2019t load. Check your connection and reload. ' : '') + 'Online play isn\u2019t available in this view. Open the invite in a browser, signed in to claude.ai with the email the game was shared to. Bots still work here.' : 'Connecting to the online lobby…';
-    $('#bCreate').disabled = !ok; $('#bJoin').disabled = !ok;
+    $('#bCreate').disabled = !ok; $('#bJoin').disabled = !ok; $('#bQuick').disabled = !ok;
   }
   function setupMenu() {
     $('#iName').value = myName;
@@ -717,6 +732,8 @@
     drawBc(); bc.onclick = e => { const b = e.target.closest('button'); if (!b) return; botN = +b.dataset.n; ls.set('de-bots', botN); drawBc(); };
     const m = /^#r-([a-z0-9]{4,6})$/i.exec(location.hash || '');
     if (m) { $('#iCode').value = m[1].toUpperCase(); const j = $('#joinHint'); j.style.display = ''; j.textContent = 'You’re invited to room ' + m[1].toUpperCase() + '. Enter your name, then press Join.'; }
+    $('#bQuick').onclick = () => startQuickPlay();
+    $('#bQpCancel').onclick = () => leave();
     $('#bCreate').onclick = async () => {
       saveName(); code = genCode(); mode = 'host';
       S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv); lastLogN = 0;
@@ -758,7 +775,8 @@
     const snd = $('#bSnd'); snd.setAttribute('aria-checked', SND.on); snd.onclick = () => { SND.on = !SND.on; ls.set('de-snd', SND.on ? '1' : '0'); snd.setAttribute('aria-checked', SND.on); SND.ensure(); SND.play('tap'); };
     $('#win').onclick = async e => {
       const id = e.target.id;
-      if ((id === 'bAgain' || id === 'bQuit') && window.ADS) await ADS.breakpoint();   // natural break: at most one full-screen ad
+      if ((id === 'bAgain' || id === 'bQuit' || id === 'bQpAgain') && window.ADS) await ADS.breakpoint();
+      if (id === 'bQpAgain') { await leave(); startQuickPlay(); return; }   // natural break: at most one full-screen ad
       if (id === 'bAgain' && isHost() && S && S.ph === 'over') {
         if (mode === 'local') { prevHand = new Set(); DE.start(S); commit(); }
         else { S.ph = 'lobby'; S.p.forEach(P => { P.h = []; P.b = []; P.s = []; }); S.deck = []; S.disc = []; S.pend = null; S.win = -1; S.roll = null; S.turn = 0; S.plays = 0; prevHand = new Set(); commit(); }
@@ -769,8 +787,94 @@
     setupChat();
     addEventListener('resize', () => { if (S && S.ph !== 'lobby' && mode !== 'menu') { const keep = prevHand; renderHand(); prevHand = keep; } });
   }
+  // ---------------- quick play ----------------
+  function startQuickPlay(note) {
+    if (!NET.room) { toast('Online play isn\u2019t ready yet. Check your connection.', 'err'); return; }
+    saveName(); mode = 'qp'; S = null; code = null;
+    qp = { phase: 'search', players: [], endsAt: 0, t0: Date.now(), note: note || '' };
+    const q = qp;
+    q.h = MATCH.search(NET.room, { pid: myPid, name: myName, hue: myHue, av: myAv }, {
+      onUpdate(u) { if (qp !== q) return; const fresh = u.phase === 'count' && q.phase === 'count' && u.endsAt > q.endsAt + 1500; q.phase = u.phase; q.players = u.players; q.endsAt = u.endsAt || 0; if (u.phase === 'count') q.note = ''; if (fresh) SND.play('turn'); else if (u.phase === 'count') SND.play('tap'); render(); },
+      onMatch(m) { if (qp !== q) return; q.h = null; qpJoin(q, m); },
+      onError(e) { if (qp !== q) return; q.note = e + '. Retrying\u2026'; render(); setTimeout(() => { if (qp === q && mode === 'qp') startQuickPlay(); }, 3000); },
+    });
+    render();
+  }
+  async function qpJoin(q, m) {
+    q.phase = 'join'; q.joinAt = Date.now(); q.host = m.host; code = m.code; lastLogN = 0; prevHand = new Set();
+    if (m.host) {
+      mode = 'host'; S = DE.newGame(code, myPid); S.qp = { ids: m.ids.slice(0, 5) }; DE.addPlayer(S, myPid, myName, myHue, 0, myAv);
+      await joinNet(code); setPres({ st: null }); commit();
+    } else { mode = 'client'; S = null; await joinNet(code); render(); }
+    SND.play('go');
+  }
+  async function qpRequeue(msg) {
+    const old = qp; if (old && old.h) old.h.cancel(); qp = null;
+    if (mode === 'host' || mode === 'client') await leaveNet();
+    startQuickPlay(msg);
+  }
+  // Host of a matched room: once everyone arrives (or after a short grace), fill the empty seats with bots and deal.
+  function qpFillAndStart() {
+    const humans = S.p.filter(P => !P.bot);
+    if (humans.length < 2) return qpRequeue('The other player didn\u2019t make it. Searching again\u2026');
+    const names = DE.shuffle(BOTS.filter(n => !S.p.some(P => P.n === n)));
+    while (S.p.length < Math.max(QPC.tableSize, humans.length)) {
+      const hu = HUES.find(h => !S.p.some(P => P.hu === h)); const id = 'bot' + rid(5);
+      if (!DE.addPlayer(S, id, names.shift() || 'Bot', hu == null ? 0 : hu, 1)) break;
+      S.p[S.p.length - 1].lv = QPC.botLevel;
+    }
+    prevHand = new Set(); const e = DE.start(S); if (e) { toast(e, 'err'); return; }
+    qp = null; commit();
+  }
+  setInterval(() => {
+    if (!qp) return;
+    if (qp.phase === 'count' && mode === 'qp') renderQp();
+    if (qp.phase !== 'join') return;
+    const wait = Date.now() - qp.joinAt;
+    if (mode === 'host' && S && S.qp && S.ph === 'lobby') {
+      const all = S.qp.ids.every(id => S.p.some(P => P.id === id));
+      if ((all && wait > 800) || wait > 8000) qpFillAndStart();
+    } else if (mode === 'client') {
+      if (S && S.ph !== 'lobby') { qp = null; return; }
+      if (!S && wait > 10000) qpRequeue('Couldn\u2019t reach that game. Searching again\u2026');
+    }
+  }, 250);
+  function renderQp() {
+    const q = qp || { phase: 'join', players: [] };
+    const ring = $('#qpRing'), arc = $('#qpArc'), C = 364.4;
+    let players = q.players || [], msg, note = q.note || '', num = '';
+    if (q.phase === 'count') {
+      const left = Math.max(0, q.endsAt - Date.now()), sec = Math.ceil(left / 1000);
+      num = String(sec); msg = (players.length > 1 ? (players.length - 1) + ' player' + (players.length > 2 ? 's' : '') + ' found' : 'Player found') + '. Starting in ' + sec + '\u2026';
+      arc.style.strokeDashoffset = String(C * (1 - Math.min(1, left / (QPC.countdownSec * 1000))));
+      ring.classList.remove('search');
+      if (!note) note = players.length < QPC.tableSize ? 'Bots fill the empty seats. Anyone else who joins now resets the timer.' : 'Table full!';
+    } else if (q.phase === 'join' || (S && S.qp)) {
+      msg = 'Starting game\u2026'; ring.classList.add('search'); arc.style.strokeDashoffset = '0';
+      if (S) players = S.p.map(P => ({ pid: P.id, name: P.n, hue: P.hu, av: P.av, bot: P.bot }));
+    } else {
+      const s = Math.floor((Date.now() - q.t0) / 1000);
+      msg = 'Searching for players\u2026'; ring.classList.add('search'); arc.style.strokeDashoffset = '0';
+      if (!note) note = 'The game starts as soon as another player is found' + (s >= 10 ? ' \u00b7 ' + (s >= 60 ? Math.floor(s / 60) + 'm ' : '') + (s % 60) + 's' : '') + '.';
+    }
+    $('#qpNum').textContent = num; $('#qpMsg').textContent = msg; $('#qpNote').textContent = note;
+    const rows = players.map(p => `<li><img class="avi" alt="" src="${avImg(p.av)}" style="border-color:${hsl(p.hue)}"><span>${esc(cleanName(p.name))}</span>${p.pid === myPid ? '<span class="tagx">you</span>' : ''}${p.bot ? '<span class="tagx">bot</span>' : ''}</li>`);
+    const empty = Math.max(0, QPC.tableSize - players.length);
+    for (let i = 0; i < empty; i++) rows.push(`<li class="empty"><i class="avi" style="display:block"></i><span>${q.phase === 'count' || q.phase === 'join' ? 'Bot (if no one joins)' : 'Searching\u2026'}</span></li>`);
+    $('#qpPlayers').innerHTML = rows.join('');
+    $('#bQpCancel').style.display = q.phase === 'join' ? 'none' : '';
+  }
+  // the searching timer ticks once a second
+  setInterval(() => { if (qp && qp.phase === 'search' && mode === 'qp') renderQp(); }, 1000);
+
   async function leave() {
     closeSheet(null); setMenu(false); setChat(false); chatReset(); $('#win').classList.remove('on');
+    if (qp && qp.h) qp.h.cancel(); qp = null;
+    // Leaving a running Quick Play game: a bot takes the seat. Tell the room first, then go.
+    if (S && S.qp && (S.ph === 'play' || S.ph === 'roll') && (mode === 'host' || mode === 'client') && seat() >= 0) {
+      if (mode === 'host') { if (botTakeover(myPid)) commit(); } else setPres({ quit: code });
+      await new Promise(r => setTimeout(r, 600));
+    }
     if (mode === 'host' || mode === 'client') await leaveNet();
     mode = 'menu'; S = null; code = null;
     try { history.replaceState(null, '', location.pathname); } catch (e) { try { location.hash = ''; } catch (e2) { } }
@@ -785,7 +889,7 @@
       <h3>Money and paying</h3><ul><li>Money and action cards can be banked for their value. Properties can’t.</li><li>When you owe, pay from your bank and table properties, never from your hand. No change is given.</li><li>If you can’t cover it, you pay everything you have. The Rainbow Wild has no cash value.</li></ul>
       <h3>Sets and rent</h3><ul><li>Each color needs a set size shown on its card (2 to 4). Rent grows with each card you own.</li><li>A two-color Rent card charges <b>every</b> player. The any-color Rent charges one player.</li><li>Double Rent doubles a Rent card you play and counts as a play. You can stack two.</li><li>House adds $3M, Hotel adds $4M, on complete sets (not Transit or Utilities).</li></ul>
       <h3>Actions</h3><ul><li><b>Swipe:</b> take one property not in a complete set.</li><li><b>Swap:</b> trade one of your loose properties for one of theirs.</li><li><b>Hostile Takeover:</b> take a complete set, buildings included.</li><li><b>Collect Debt:</b> one player pays $5M. <b>Party Time!:</b> everyone pays $2M.</li><li><b>Payday:</b> draw 2 more cards.</li><li><b>Nope!:</b> cancel an action against you. Nopes can be Noped back.</li></ul>
-      <h3>Online</h3><p>Create a room and send the code to friends. The game keeps going if someone drops: after 20 seconds away, a bot plays their moves until they return.</p></div>`
+      <h3>Online</h3><p><b>Quick Play</b> matches you with other players. Once someone is found, a short countdown starts (it restarts if another player joins), then bots fill any empty seats. Or create a room and send the code to friends.</p><p>The game keeps going if someone drops: after a short time away, a bot plays their moves until they return. If a player leaves, a bot takes their seat.</p></div>`
     });
   }
 
