@@ -2,18 +2,33 @@
 (function (root) {
   'use strict';
 
+  // Each property card is a real world location. `loc` holds the place data so later features
+  // (maps, flags, travel themes) can build on it; `names` is derived from it for the deck.
+  // `place` names a set that is all one country.
   const COL = {
-    br: { n: 'Brown', hex: '#8a5530', sz: 2, r: [1, 2], v: 1, names: ['Cobble Alley', 'Tanner Way'] },
-    lb: { n: 'Sky', hex: '#63c6ef', sz: 3, r: [1, 2, 3], v: 1, names: ['Seabreeze Court', 'Lagoon Lane', 'Gull Point'] },
-    pk: { n: 'Pink', hex: '#e2549a', sz: 3, r: [1, 2, 4], v: 2, names: ['Rosewood Avenue', 'Petal Plaza', 'Blossom Street'] },
-    or: { n: 'Orange', hex: '#f08a24', sz: 3, r: [1, 3, 5], v: 2, names: ['Ember Road', 'Marigold Way', 'Copper Mile'] },
-    rd: { n: 'Red', hex: '#dc3434', sz: 3, r: [2, 3, 6], v: 3, names: ['Ruby Row', 'Cardinal Avenue', 'Crimson Square'] },
-    ye: { n: 'Yellow', hex: '#f4cd25', sz: 3, r: [2, 4, 6], v: 3, names: ['Goldfinch Lane', 'Sunflower Drive', 'Lemon Grove'] },
-    gr: { n: 'Green', hex: '#26985a', sz: 3, r: [2, 4, 7], v: 4, names: ['Evergreen Terrace', 'Fern Hollow', 'Ivy Park'] },
-    db: { n: 'Navy', hex: '#2747a8', sz: 2, r: [3, 8], v: 4, names: ['Sapphire Heights', 'Midnight Quay'] },
-    rr: { n: 'Station', hex: '#33302e', sz: 4, r: [1, 2, 3, 4], v: 2, names: ['Harbor Station', 'Union Depot', 'Central Terminal', 'Hilltop Station'] },
-    ut: { n: 'Utility', hex: '#8fc7a0', sz: 2, r: [1, 2], v: 2, names: ['Solar Grid', 'Aqua Plant'] },
+    br: { n: 'Brown', hex: '#8a5530', sz: 2, r: [1, 2], v: 1, place: 'Portugal', loc: [
+      { nm: 'Lisbon', country: 'Portugal', cc: 'PT' }, { nm: 'Porto', country: 'Portugal', cc: 'PT' }] },
+    lb: { n: 'Sky', hex: '#63c6ef', sz: 3, r: [1, 2, 3], v: 1, loc: [
+      { nm: 'Mexico City', country: 'Mexico', cc: 'MX' }, { nm: 'Buenos Aires', country: 'Argentina', cc: 'AR' }, { nm: 'Rio de Janeiro', country: 'Brazil', cc: 'BR' }] },
+    pk: { n: 'Pink', hex: '#e2549a', sz: 3, r: [1, 2, 4], v: 2, loc: [
+      { nm: 'Cairo', country: 'Egypt', cc: 'EG' }, { nm: 'Istanbul', country: 'Türkiye', cc: 'TR' }, { nm: 'Marrakesh', country: 'Morocco', cc: 'MA' }] },
+    or: { n: 'Orange', hex: '#f08a24', sz: 3, r: [1, 3, 5], v: 2, loc: [
+      { nm: 'Sydney', country: 'Australia', cc: 'AU' }, { nm: 'Tokyo', country: 'Japan', cc: 'JP' }, { nm: 'Seoul', country: 'South Korea', cc: 'KR' }] },
+    rd: { n: 'Red', hex: '#dc3434', sz: 3, r: [2, 3, 6], v: 3, place: 'Italy', loc: [
+      { nm: 'Rome', country: 'Italy', cc: 'IT' }, { nm: 'Milan', country: 'Italy', cc: 'IT' }, { nm: 'Venice', country: 'Italy', cc: 'IT' }] },
+    ye: { n: 'Yellow', hex: '#f4cd25', sz: 3, r: [2, 4, 6], v: 3, loc: [
+      { nm: 'Paris', country: 'France', cc: 'FR' }, { nm: 'Barcelona', country: 'Spain', cc: 'ES' }, { nm: 'Amsterdam', country: 'Netherlands', cc: 'NL' }] },
+    gr: { n: 'Green', hex: '#26985a', sz: 3, r: [2, 4, 7], v: 4, place: 'USA', loc: [
+      { nm: 'New York', country: 'USA', cc: 'US' }, { nm: 'Los Angeles', country: 'USA', cc: 'US' }, { nm: 'Chicago', country: 'USA', cc: 'US' }] },
+    db: { n: 'Navy', hex: '#2747a8', sz: 2, r: [3, 8], v: 4, loc: [
+      { nm: 'London', country: 'United Kingdom', cc: 'GB' }, { nm: 'Dubai', country: 'UAE', cc: 'AE' }] },
+    rr: { n: 'Transit', hex: '#33302e', sz: 4, r: [1, 2, 3, 4], v: 2, loc: [
+      { nm: 'JFK Airport', country: 'USA', cc: 'US', kind: 'air' }, { nm: 'Orient Express', country: 'Europe', kind: 'rail' },
+      { nm: 'Panama Canal', country: 'Panama', cc: 'PA', kind: 'sea' }, { nm: 'London Underground', country: 'United Kingdom', cc: 'GB', kind: 'metro' }] },
+    ut: { n: 'Utility', hex: '#8fc7a0', sz: 2, r: [1, 2], v: 2, loc: [
+      { nm: 'Hoover Dam', country: 'USA', cc: 'US' }, { nm: 'Suez Canal', country: 'Egypt', cc: 'EG' }] },
   };
+  Object.values(COL).forEach(C => { C.names = C.loc.map(l => l.nm); });
   const CK = Object.keys(COL);
   const NOBUILD = { rr: 1, ut: 1 };
 
@@ -25,7 +40,7 @@
     debt: { n: 'Collect Debt', v: 3, d: 'One player of your choice pays you $5M.' },
     bday: { n: 'Party Time!', v: 2, d: 'Every other player pays you $2M.' },
     go: { n: 'Payday', v: 1, d: 'Draw 2 extra cards.' },
-    house: { n: 'House', v: 3, d: 'Add to a complete set. Rent +$3M. Not on Stations or Utilities.' },
+    house: { n: 'House', v: 3, d: 'Add to a complete set. Rent +$3M. Not on Transit or Utilities.' },
     hotel: { n: 'Hotel', v: 4, d: 'Add to a complete set that has a House. Rent +$4M.' },
     dbl: { n: 'Double Rent', v: 1, d: 'Play with a Rent card to double the rent. Counts as a play.' },
   };
@@ -34,7 +49,7 @@
   const D = [];
   function add(n, o) { for (let i = 0; i < n; i++) D.push(Object.assign({ id: D.length }, o)); }
   [[1, 6], [2, 5], [3, 3], [4, 3], [5, 2], [10, 1]].forEach(([v, n]) => add(n, { t: 'm', v }));
-  CK.forEach(c => COL[c].names.forEach(nm => add(1, { t: 'p', c, v: COL[c].v, nm })));
+  CK.forEach(c => COL[c].loc.forEach((l, li) => add(1, { t: 'p', c, v: COL[c].v, nm: l.nm, li })));
   [[['db', 'gr'], 4], [['gr', 'rr'], 4], [['ut', 'rr'], 2], [['lb', 'rr'], 4], [['lb', 'br'], 1], [['pk', 'or'], 2], [['pk', 'or'], 2], [['rd', 'ye'], 3], [['rd', 'ye'], 3]]
     .forEach(([cs, v]) => add(1, { t: 'w', cs, v }));
   add(2, { t: 'w', cs: CK.slice(), v: 0, multi: 1 });
@@ -303,7 +318,7 @@
     if (a === 'go') { discard(); S.plays++; draw(S, pi, 2); log(S, P.n + ' plays Payday and draws 2', pi, 'go'); return null; }
     if (a === 'house' || a === 'hotel') {
       const s = P.s[m.si | 0];
-      if (!s || !isFull(s) || NOBUILD[s.c]) return 'Pick a complete set (not Stations or Utilities)';
+      if (!s || !isFull(s) || NOBUILD[s.c]) return 'Pick a complete set (not Transit or Utilities)';
       if (a === 'house' && s.h != null) return 'That set already has a House';
       if (a === 'hotel' && (s.h == null || s.t != null)) return 'A Hotel needs a set with a House and no Hotel';
       P.h.splice(P.h.indexOf(id), 1); if (a === 'house') s.h = id; else s.t = id; S.plays++;
