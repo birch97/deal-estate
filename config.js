@@ -8,14 +8,9 @@ window.DE_CONFIG = {
   supportUrl: 'https://birch97.github.io/deal-estate/support.html',
   termsUrl: 'https://birch97.github.io/deal-estate/terms.html',
 
-  // Who runs the game, shown in the privacy policy, terms and support page, and where player and ad reports go.
-  // REQUIRED before an App Store submission (Apple guideline 1.2 needs published contact information and a way
-  // to report abuse). Until `email` is set, the Report buttons open the support page instead of an email.
-  contact: {
-    developer: 'Alexander Dascenzo',   // your full name, or your company's legal name, e.g. 'Alex Example'
-    email: 'dealestateonline@gmail.com',       // a support inbox you check daily, e.g. 'dealestate.support@gmail.com'
-    country: 'the United States',     // where you are based, e.g. 'United States' (shown in the privacy policy)
-  },
+  // Support inbox: shown on the support, privacy and terms pages, and where player and ad reports go.
+  // Required for the App Store (guideline 1.2 needs a way to reach you and to report abuse).
+  contact: { email: 'dealestateonline@gmail.com' },
 
   // Room relays (MQTT over secure WebSockets). The two public test brokers work for friends-and-family play,
   // but their operators offer no uptime promise. Before launch, put your own broker first
