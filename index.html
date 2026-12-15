@@ -181,6 +181,11 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
 .mplay{background:var(--gold);color:var(--ink);box-shadow:0 4px 0 #b98d2a;min-width:96px;font-size:17px}
 #botCount button{flex:1;max-width:56px;height:44px;min-height:44px;padding:0;border-radius:12px;background:rgba(255,250,240,.12);color:#fff;box-shadow:none;border:1px solid rgba(255,250,240,.2)}
 #botCount button[aria-pressed=true]{background:var(--gold);color:var(--ink);border-color:var(--gold)}
+.lvseg{display:flex;gap:6px;margin-top:8px}
+.lvseg button{flex:1;height:38px;min-height:38px;padding:0 6px;border-radius:12px;background:rgba(255,250,240,.12);color:#fff;box-shadow:none;border:1px solid rgba(255,250,240,.2);font-size:15px}
+.lvseg button[aria-pressed=true]{background:var(--gold);color:var(--ink);border-color:var(--gold)}
+.mbots .lvhint{display:block;margin-top:6px;min-height:1.2em}
+.plist button.lvb{background:var(--gold);color:var(--ink);box-shadow:none;border:0;border-radius:99px;padding:2px 10px;min-height:0;font-size:12px;font-weight:800}
 .m-net{font-size:14px;color:rgba(242,230,204,.7);margin:14px 0 0;max-width:430px}
 .m-hint{background:rgba(244,200,96,.16);border:1px solid rgba(244,200,96,.5);color:#ffe7a3;border-radius:14px;padding:10px 14px;font-weight:800;margin:0 0 12px;max-width:430px}
 .m-left{position:relative;z-index:2}.m-right{display:grid;justify-items:center;gap:26px}
@@ -383,7 +388,7 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
       <nav class="m-nav">
         <button id="bCreate" class="mb hero"><b>Host online game</b><small>Create a room and invite friends</small></button>
         <div class="mb mjoin"><b>Join a room</b><div class="mrow"><input id="iCode" maxlength="6" placeholder="Code" autocomplete="off" aria-label="Room code"><button id="bJoin">Join</button></div></div>
-        <div class="mb mbots"><b>Practice vs bots</b><small>Pick how many bots, then play</small><div class="mrow"><div id="botCount" role="group" aria-label="Number of bots"></div><button id="bBots" class="mplay">Play</button></div></div>
+        <div class="mb mbots"><b>Practice vs bots</b><small>Pick how many bots and how tough, then play</small><div class="mrow"><div id="botCount" role="group" aria-label="Number of bots"></div><button id="bBots" class="mplay">Play</button></div><div id="botLv" class="lvseg" role="group" aria-label="Bot difficulty"></div><small id="botLvHint" class="lvhint"></small></div>
         <button id="bRules2" class="mb slim"><b>How to play</b></button>
       </nav>
       <p id="netNote" class="m-net">Connecting to the online lobby&hellip;</p>
