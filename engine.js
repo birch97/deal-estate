@@ -23,8 +23,8 @@
     db: { n: 'Navy', hex: '#2747a8', sz: 2, r: [3, 8], v: 4, loc: [
       { nm: 'London', country: 'United Kingdom', cc: 'GB' }, { nm: 'Dubai', country: 'UAE', cc: 'AE' }] },
     rr: { n: 'Transit', hex: '#33302e', sz: 4, r: [1, 2, 3, 4], v: 2, loc: [
-      { nm: 'JFK Airport', country: 'USA', cc: 'US', kind: 'air' }, { nm: 'Orient Express', country: 'Europe', kind: 'rail' },
-      { nm: 'Panama Canal', country: 'Panama', cc: 'PA', kind: 'sea' }, { nm: 'London Underground', country: 'United Kingdom', cc: 'GB', kind: 'metro' }] },
+      { nm: 'JFK Airport', country: 'USA', cc: 'US', kind: 'air' }, { nm: 'Channel Tunnel', country: 'UK–France', kind: 'rail' },
+      { nm: 'Panama Canal', country: 'Panama', cc: 'PA', kind: 'sea' }, { nm: 'Paris Metro', country: 'France', cc: 'FR', kind: 'metro' }] },
     ut: { n: 'Utility', hex: '#8fc7a0', sz: 2, r: [1, 2], v: 2, loc: [
       { nm: 'Hoover Dam', country: 'USA', cc: 'US' }, { nm: 'Suez Canal', country: 'Egypt', cc: 'EG' }] },
   };

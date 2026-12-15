@@ -236,7 +236,7 @@
   const EMO = ['😂', '😮', '😏', '😡', '😭', '👍', '🔥', '🤑', '🙏', '👏'];
   const BOTSAY = ['😂', 'Not so fast!', 'We’ll see about that 😏', 'Good luck!', '👍', 'Nice try!', 'Hmm… 🤔', '🔥', 'My deal now!'];
   const isEmo = t => /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s){1,8}$/u.test(t) && !/^[\d#*\s]+$/.test(t);
-  const CHAT = { log: [], seen: {}, n: Math.floor(Date.now() / 1000), out: [], unread: 0, pops: ls.get('de-chatpop') !== '0', muted: new Set(), sent: [] };
+  const CHAT = { log: [], seen: {}, n: Math.floor(Date.now() / 1000), out: [], unread: 0, pops: ls.get('de-chatpop') !== '0', muted: new Set(), blockedNames: new Set(), sent: [] };
   const chatOpen = () => !$('#chat').hidden;
   function chatWho(pid, pr) {
     const pi = S ? S.p.findIndex(P => P.id === pid) : -1, P = pi >= 0 ? S.p[pi] : null;
@@ -256,7 +256,7 @@
   function chatRender() {
     const ol = $('#chLog'); if (!ol) return;
     ol.innerHTML = '';
-    const list = CHAT.log.filter(m => !CHAT.muted.has(m.pid));
+    const list = CHAT.log.filter(m => !isBlocked(m.pid, m.name));
     if (!list.length) { const li = document.createElement('li'); li.className = 'sys'; li.textContent = mode === 'local' ? 'Chat with the bots, or try it in an online room with friends.' : 'Say hi to the table. Messages are encrypted end to end, like your moves.'; ol.appendChild(li); }
     for (const m of list) {
       const li = document.createElement('li'); li.className = (m.me ? 'me ' : '') + (m.sys ? 'sys ' : '') + (isEmo(m.t) ? 'emo' : '');
@@ -281,7 +281,7 @@
       const first = !(pid in CHAT.seen); let last = CHAT.seen[pid] || 0;
       for (const x of arr) {
         if (x.n <= last) continue; last = x.n;
-        const t = cleanChat(x.t); if (!t || CHAT.muted.has(pid)) continue;
+        const t = cleanChat(x.t); if (!t || isBlocked(pid, chatWho(pid, pr).name)) continue;
         chatAdd(Object.assign({ pid, t }, chatWho(pid, pr)), first);
       }
       CHAT.seen[pid] = last;
@@ -301,7 +301,7 @@
     }
     SND.play('tap'); return true;
   }
-  function chatReset() { CHAT.log = []; CHAT.seen = {}; CHAT.out = []; CHAT.unread = 0; CHAT.muted.clear(); chatBadge(); chatRender(); $('#chatpops').innerHTML = ''; }
+  function chatReset() { CHAT.log = []; CHAT.seen = {}; CHAT.out = []; CHAT.unread = 0; chatBadge(); chatRender(); $('#chatpops').innerHTML = ''; }
   function setChat(open) {
     const c = $('#chat'); if (open === chatOpen()) return;
     c.hidden = !open; $('#bChat').setAttribute('aria-expanded', open);
@@ -313,14 +313,60 @@
     m.hidden = !open; $('#bMenu').setAttribute('aria-expanded', open);
     if (open) { setChat(false); const f = m.querySelector('button'); if (f && matchMedia('(pointer: fine)').matches) f.focus(); }
   }
+  // Block and report (App Store guideline 1.2). Blocking hides a player's chat on this device for the rest of
+  // this visit, in this room and any other, and they aren't told. Reports go by email to the address in config.js.
+  function isBlocked(pid, name) { return CHAT.muted.has(pid) || (!!name && name !== 'Player' && CHAT.blockedNames.has(name)); }
+  function setBlocked(P, on) {
+    if (on) { CHAT.muted.add(P.id); CHAT.blockedNames.add(P.n); } else { CHAT.muted.delete(P.id); CHAT.blockedNames.delete(P.n); }
+  }
   async function mutePlayers() {
     const others = S ? S.p.filter(P => !P.bot && P.id !== myPid) : [];
-    if (!others.length) { toast(mode === 'local' ? 'Bots can’t be muted, they only say nice things' : 'No other players yet'); return; }
-    const v = await pick({ title: 'Mute players', sub: 'Muted players’ messages are hidden on this device for the rest of the game. They aren’t told.', closeLabel: 'Done', buttons: others.map(P => ({ label: P.n, dot: hsl(P.hu), right: CHAT.muted.has(P.id) ? 'Muted · tap to unmute' : 'Tap to mute', value: P.id })) });
+    if (!others.length) { toast(mode === 'local' ? 'Bots can’t be blocked or reported, they only say nice things' : 'No other players yet'); return; }
+    const v = await pick({ title: 'Block or report', sub: 'Pick a player. Blocking hides their messages on this device. They aren’t told.', closeLabel: 'Done', buttons: others.map(P => ({ label: P.n, dot: hsl(P.hu), right: isBlocked(P.id, P.n) ? 'Blocked' : '', value: P.id })) });
     if (!v) return;
-    const P = S.p.find(x => x.id === v); const was = CHAT.muted.has(v);
-    was ? CHAT.muted.delete(v) : CHAT.muted.add(v);
-    toast((P ? P.n : 'Player') + (was ? ' unmuted' : ' muted')); chatRender();
+    const P = S.p.find(x => x.id === v); if (!P) return;
+    const was = isBlocked(P.id, P.n);
+    const act = await pick({ title: P.n, sub: 'Reports go to the Deal Estate team, who review them within 24 hours. Your report includes this player’s recent messages from this device.', buttons: [
+      { label: 'Report and block', cls: 'pri', value: 'rb' },
+      { label: was ? 'Unblock' : 'Block', value: 'b' },
+    ] });
+    if (!act) return;
+    if (act === 'b') { setBlocked(P, !was); toast(P.n + (was ? ' unblocked' : ' blocked')); chatRender(); return; }
+    setBlocked(P, true); chatRender();
+    const msgs = CHAT.log.filter(m => m.pid === P.id && !m.sys).slice(-15).map(m => '- ' + m.t).join('\n') || '(no chat messages on this device)';
+    sendReport('Player report: ' + P.n, 'Player name: ' + P.n + '\nRoom: ' + (code || '-') + '\nTime: ' + new Date().toISOString() + '\n\nTheir recent messages:\n' + msgs + '\n\nWhat happened (optional):\n');
+    toast(P.n + ' blocked. Thanks for the report');
+  }
+  // Opens a pre-filled email to the support inbox. Without one configured, opens the support page.
+  function sendReport(subject, body) {
+    const C = window.DE_CONFIG || {}, em = C.contact && C.contact.email;
+    if (em) { location.href = 'mailto:' + em + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body); return; }
+    const u = (window.ADS && ADS.native && C.supportUrl) || 'support.html';
+    window.open(u + '#report', '_blank', 'noopener');
+  }
+  // Apple 2.5.18: a way to report an inappropriate or age-inappropriate ad.
+  async function reportAd() {
+    const v = await pick({ title: 'Report an ad', sub: 'Tell us which ad was inappropriate and we’ll block it. A screenshot helps.', buttons: [
+      { label: 'Banner on the title or lobby screen', value: 'Banner (title or lobby screen)' },
+      { label: 'Full-screen ad after a game', value: 'Full-screen ad after a game' },
+    ] });
+    if (!v) return;
+    sendReport('Ad report', 'Ad: ' + v + '\nTime: ' + new Date().toISOString() + '\nWhat it showed, or the advertiser’s name:\n');
+  }
+  // Terms of use, agreed once before the first online room (Apple 1.2, UK Online Safety Act).
+  const TERMS_V = '1';
+  async function agreeTerms() {
+    if (ls.get('de-terms') === TERMS_V) return true;
+    const C = window.DE_CONFIG || {}, url = (window.ADS && ADS.native && C.termsUrl) || 'terms.html';
+    for (;;) {
+      const v = await pick({ title: 'Before you play online', sub: 'Online rooms have chat. Be kind: there is zero tolerance for harassment, hate, threats or sexual content. Offensive words are filtered, you can block or report anyone, and players who break the rules are removed. By continuing you agree to the Terms of Use.', buttons: [
+        { label: 'I agree', cls: 'pri', value: 'ok' },
+        { label: 'Read the Terms of Use', value: 'read' },
+      ] });
+      if (v === 'ok') { ls.set('de-terms', TERMS_V); return true; }
+      if (v === 'read') { window.open(url, '_blank', 'noopener'); continue; }
+      return false;
+    }
   }
   function setupChat() {
     $('#chQuick').innerHTML = QUICK.map(q => `<button type="button">${esc(q)}</button>`).join('');
@@ -695,6 +741,10 @@
       const C = window.DE_CONFIG || {}, nat = window.ADS && ADS.native;
       if (nat && C.privacyUrl) $('#aPriv').href = C.privacyUrl;
       if (nat && C.supportUrl) $('#aSupport').href = C.supportUrl;
+      if (nat && C.termsUrl) $('#aTerms').href = C.termsUrl;
+      const ra = $('#bReportAd'), rg = $('#bReportAdG'); ra.onclick = rg.onclick = () => reportAd();
+      const showRa = () => { ra.hidden = rg.hidden = !(window.ADS && ADS.reportable); };
+      showRa(); addEventListener('de-ads-ready', showRa);
       if (nat) $('#bCopy').textContent = 'Share invite link';
       const pc = $('#bPrivChoices'); pc.onclick = () => ADS.privacyChoices();
       const showPc = () => { pc.hidden = !(window.ADS && ADS.hasPrivacyOptions); };
@@ -718,6 +768,7 @@
     const m = /^#r-([a-z0-9]{4,6})$/i.exec(location.hash || '');
     if (m) { $('#iCode').value = m[1].toUpperCase(); const j = $('#joinHint'); j.style.display = ''; j.textContent = 'You’re invited to room ' + m[1].toUpperCase() + '. Enter your name, then press Join.'; }
     $('#bCreate').onclick = async () => {
+      if (!await agreeTerms()) return;
       saveName(); code = genCode(); mode = 'host';
       S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv); lastLogN = 0;
       await joinNet(code); setPres({ st: null }); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
@@ -726,6 +777,7 @@
     $('#bJoin').onclick = async () => {
       const c = ($('#iCode').value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (c.length < 4) { toast('Enter the room code your friend sent', 'err'); $('#iCode').focus(); return; }
+      if (!await agreeTerms()) return;
       saveName(); code = c; mode = 'client'; S = null; lastLogN = 0;
       await joinNet(code); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
       render();
