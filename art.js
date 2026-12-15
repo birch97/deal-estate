@@ -80,7 +80,8 @@
       const C = COL[d.c]; base(g);
       rr(14, 14, W - 28, 120, 14, g); g.fillStyle = C.hex; g.fill();
       g.fillStyle = inkOn(C.hex); g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.font = '16px ' + FT; g.fillText(C.n.toUpperCase() + ' DISTRICT', W / 2, 98);
+      const L = C.loc && C.loc[d.li], sub = (C.n + ' · ' + (C.place || (L && L.country) || 'District')).toUpperCase();
+      fit(g, sub, '%px ' + FT, 16, W - 60); g.fillText(sub, W / 2, 98);
       fit(g, d.nm, '%px ' + FD, 30, W - 120); g.fillText(d.nm, W / 2 + 22, 60);
       badge(g, d.v, 52, 58, '#1b1b1b');
       g.font = '15px ' + FT; g.fillStyle = '#7a7366'; g.textAlign = 'left'; g.fillText('RENT', 34, 160);
