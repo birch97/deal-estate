@@ -426,16 +426,17 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
   window.addEventListener('unhandledrejection', e => { const r = e.reason; if (r && (r.code || r.name === 'AbortError')) return; show((r && r.message) || r); });
 }
 </script>
-<script src="config.js"></script>
-<script src="ads.js"></script>
+<!-- Bump ?v= on every release so browsers fetch the new game files instead of a cached copy. -->
+<script src="config.js?v=20261215"></script>
+<script src="ads.js?v=20261215"></script>
 <script src="vendor/mqtt.min.js"></script>
-<script src="net-relay.js"></script>
-<script src="engine.js"></script>
+<script src="net-relay.js?v=20261215"></script>
+<script src="engine.js?v=20261215"></script>
 <script>
 {
   const s = document.createElement('script');
   s.src = 'vendor/three.min.js';
-  s.onload = () => { const a = document.createElement('script'); a.src = 'art.js'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
+  s.onload = () => { const a = document.createElement('script'); a.src = 'art.js?v=20261215'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js?v=20261215'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js?v=20261215'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js?v=20261215'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
   s.onerror = () => { document.getElementById('loadmsg').textContent = 'Could not load the 3D engine. Please restart the game.'; };
   document.body.appendChild(s);
 }
