@@ -16,6 +16,13 @@
   const BADW = /(f+u+c+k|sh[i1]+t|b[i1]+tch|c+u+n+t|d[i1]+ck|c[o0]ck|pu+ss+y|wh[o0]re|sl+u+t|n[i1]+gg|f+a+g|r+e+t+a+r+d|ass+h|bastard|porn|rape|nazi|hitler|kys|tits|penis|vagina)/i;
   const cleanName = n => { n = String(n || '').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 14); return !n ? 'Player' : BADW.test(n.replace(/[\s._\-*0-9]/g, '') ) || BADW.test(n) ? 'Player' : n; };
   const kicked = new Set();
+  // Chat text: same word list. A flagged word (also spelled with dots, digits or spaces between letters) becomes asterisks.
+  const SEP = /[\s._\-*0-9]/g;
+  const cleanChat = t => {
+    t = String(t || '').replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    t = t.replace(/(?:^|\b)(?:\S[\s._*-]+){2,}\S(?=\s|$)/g, m => BADW.test(m.replace(SEP, '')) && m.replace(SEP, '').length <= 12 ? '*'.repeat(m.length) : m);
+    return t.split(/(\s+)/).map(w => BADW.test(w) || BADW.test(w.replace(SEP, '')) ? '*'.repeat(w.length) : w).join('');
+  };
 
   let myPid = ss.get('de-pid'); if (!myPid) { myPid = rid(10); ss.set('de-pid', myPid); }
   let myName = ls.get('de-name') || '';
@@ -60,6 +67,7 @@
           case 'build': this.tone(392, .1, 'square', .06); this.tone(523, .2, 'square', .06, .08); break;
           case 'roll': case 'dice': for (let i = 0; i < 5; i++) this.noise(0.05, 0.4, 1800 + i * 300, i * 0.11); break;
           case 'cancel': this.tone(300, 0.2, 'triangle', 0.08, 0, 200); break;
+          case 'chat': this.tone(988, 0.08, 'sine', 0.07); this.tone(1319, 0.14, 'sine', 0.07, 0.07); break;
         }
       } catch (e) { }
     },
@@ -81,18 +89,19 @@
     try { nr = await NET.room.join('de-' + c.toLowerCase()); } catch (e) { nr = null; }
     NET.nr = nr || NET.room; NET.peers = []; NET.joinedAt = Date.now(); NET.hostSeen = Date.now();
     NET.unsub.push(NET.nr.onPeers(onPeers, err => toast('Connection problem (' + (err && err.code) + ')', 'err')));
-    setPres({ pid: myPid, name: myName, hue: myHue, av: myAv, rc: c, act: [], st: null });
+    setPres({ pid: myPid, name: myName, hue: myHue, av: myAv, rc: c, act: [], st: null, chat: [] });
   }
   function setPres(p) { if (NET.nr) NET.nr.presence(p).catch(e => console.warn('presence', e)); }
   async function leaveNet() {
     NET.unsub.forEach(f => { try { f(); } catch (e) { } }); NET.unsub = [];
-    if (NET.nr) { const nr = NET.nr; NET.nr = null; try { await nr.presence({ rc: null, st: null, act: null }); } catch (e) { } if (nr !== NET.room && nr.leave) nr.leave().catch(() => { }); }
+    if (NET.nr) { const nr = NET.nr; NET.nr = null; try { await nr.presence({ rc: null, st: null, act: null, chat: null }); } catch (e) { } if (nr !== NET.room && nr.leave) nr.leave().catch(() => { }); }
     NET.peers = []; NET.acts = [];
   }
   function onPeers(ch) {
     if (!code) return;
     NET.peers = ch.peers.filter(p => p.presence && p.presence.rc === code && p.kind !== 'agent');
     const now = Date.now(); NET.peers.forEach(p => { if (p.presence.pid) NET.lastSeen[p.presence.pid] = now; });
+    chatOnPeers();
     if (mode === 'host') hostOnPeers(); else if (mode === 'client') clientOnPeers();
   }
   function hostOnPeers() {
@@ -217,6 +226,119 @@
   function banner(big, small) {
     const b = $('#banner'); b.innerHTML = esc(big) + (small ? '<small>' + esc(small) + '</small>' : '');
     b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
+  }
+
+
+  // ---------------- chat ----------------
+  // Messages ride in each player's presence (the last few, numbered), so they go through the same
+  // end-to-end encrypted room messages as moves, and a dropped relay packet is resent by the next heartbeat.
+  const QUICK = ['Hi! 👋', 'Good luck!', 'Nice move!', 'Nooo!', 'Thanks!', 'Oops!', 'Hurry up! ⏳', 'Well played', 'Good game!'];
+  const EMO = ['😂', '😮', '😏', '😡', '😭', '👍', '🔥', '🤑', '🙏', '👏'];
+  const BOTSAY = ['😂', 'Not so fast!', 'We’ll see about that 😏', 'Good luck!', '👍', 'Nice try!', 'Hmm… 🤔', '🔥', 'My deal now!'];
+  const isEmo = t => /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s){1,8}$/u.test(t) && !/^[\d#*\s]+$/.test(t);
+  const CHAT = { log: [], seen: {}, n: Math.floor(Date.now() / 1000), out: [], unread: 0, pops: ls.get('de-chatpop') !== '0', muted: new Set(), sent: [] };
+  const chatOpen = () => !$('#chat').hidden;
+  function chatWho(pid, pr) {
+    const pi = S ? S.p.findIndex(P => P.id === pid) : -1, P = pi >= 0 ? S.p[pi] : null;
+    return { pi, name: P ? P.n : cleanName(pr && pr.name), hue: P ? P.hu : (pr && pr.hue) | 0, av: P ? P.av : (pr && pr.av) | 0 };
+  }
+  function chatAdd(m, quiet) {
+    CHAT.log.push(m); if (CHAT.log.length > 80) CHAT.log.shift();
+    chatRender();
+    if (m.me || m.sys) return;
+    if (!chatOpen() && !quiet) { CHAT.unread++; chatBadge(); }
+    if (quiet) return;
+    SND.play('chat');
+    if (m.pi >= 0) SCENE.react(m.pi, 'wave');
+    if (CHAT.pops && !chatOpen()) chatPop(m);
+  }
+  function chatBadge() { const b = $('#chatBadge'); b.hidden = !CHAT.unread; b.textContent = CHAT.unread > 9 ? '9+' : CHAT.unread; $('#bChat').setAttribute('aria-label', CHAT.unread ? 'Chat, ' + CHAT.unread + ' unread' : 'Chat'); }
+  function chatRender() {
+    const ol = $('#chLog'); if (!ol) return;
+    ol.innerHTML = '';
+    const list = CHAT.log.filter(m => !CHAT.muted.has(m.pid));
+    if (!list.length) { const li = document.createElement('li'); li.className = 'sys'; li.textContent = mode === 'local' ? 'Chat with the bots, or try it in an online room with friends.' : 'Say hi to the table. Messages are encrypted end to end, like your moves.'; ol.appendChild(li); }
+    for (const m of list) {
+      const li = document.createElement('li'); li.className = (m.me ? 'me ' : '') + (m.sys ? 'sys ' : '') + (isEmo(m.t) ? 'emo' : '');
+      if (!m.me && !m.sys) { const b = document.createElement('b'); b.textContent = m.name; b.style.color = hsl(m.hue); li.appendChild(b); }
+      li.appendChild(document.createTextNode(m.t)); ol.appendChild(li);
+    }
+    ol.scrollTop = ol.scrollHeight;
+  }
+  function chatPop(m) {
+    const box = $('#chatpops'); const d = document.createElement('div'); d.className = 'cpop' + (isEmo(m.t) ? ' emo' : '');
+    const img = document.createElement('img'); img.alt = ''; img.src = avImg(m.av); img.style.borderColor = hsl(m.hue);
+    const sp = document.createElement('span'); const b = document.createElement('b'); b.textContent = m.name; sp.append(b, document.createTextNode(m.t));
+    d.append(img, sp); box.appendChild(d);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => { d.classList.add('out'); setTimeout(() => d.remove(), 400); }, 4200 + Math.min(m.t.length * 40, 2500));
+  }
+  function chatOnPeers() {
+    for (const p of NET.peers) {
+      if (p.isMe || p.sameTab) continue;
+      const pr = p.presence, pid = typeof pr.pid === 'string' ? pr.pid.slice(0, 20) : null; if (!pid || pid === myPid) continue;
+      const arr = Array.isArray(pr.chat) ? pr.chat.filter(x => x && typeof x.n === 'number' && typeof x.t === 'string').sort((a, b) => a.n - b.n) : [];
+      const first = !(pid in CHAT.seen); let last = CHAT.seen[pid] || 0;
+      for (const x of arr) {
+        if (x.n <= last) continue; last = x.n;
+        const t = cleanChat(x.t); if (!t || CHAT.muted.has(pid)) continue;
+        chatAdd(Object.assign({ pid, t }, chatWho(pid, pr)), first);
+      }
+      CHAT.seen[pid] = last;
+    }
+  }
+  function chatSend(raw) {
+    const t = cleanChat(raw); if (!t) return false;
+    const now = Date.now(); CHAT.sent = CHAT.sent.filter(x => now - x < 10000);
+    if (CHAT.sent.length >= 5 || now - (CHAT.sent[CHAT.sent.length - 1] || 0) < 1000) { toast('Slow down a little', 'err'); return false; }
+    CHAT.sent.push(now);
+    CHAT.n++; CHAT.out.push({ n: CHAT.n, t }); if (CHAT.out.length > 5) CHAT.out.shift();
+    chatAdd({ pid: myPid, me: 1, t });
+    if (mode === 'host' || mode === 'client') setPres({ chat: CHAT.out });
+    else if (mode === 'local' && S && Math.random() < 0.55) {
+      const bots = S.p.map((P, i) => i).filter(i => S.p[i].bot); const pi = bots[Math.random() * bots.length | 0];
+      if (pi != null) setTimeout(() => { if (mode !== 'local' || !S || !S.p[pi]) return; const P = S.p[pi]; chatAdd({ pid: P.id, pi, name: P.n, hue: P.hu, av: P.av, t: S.ph === 'over' ? 'Good game!' : BOTSAY[Math.random() * BOTSAY.length | 0] }); }, 1200 + Math.random() * 1600);
+    }
+    SND.play('tap'); return true;
+  }
+  function chatReset() { CHAT.log = []; CHAT.seen = {}; CHAT.out = []; CHAT.unread = 0; CHAT.muted.clear(); chatBadge(); chatRender(); $('#chatpops').innerHTML = ''; }
+  function setChat(open) {
+    const c = $('#chat'); if (open === chatOpen()) return;
+    c.hidden = !open; $('#bChat').setAttribute('aria-expanded', open);
+    if (open) { setMenu(false); CHAT.unread = 0; chatBadge(); chatRender(); $('#chatpops').innerHTML = ''; if (matchMedia('(pointer: fine)').matches) $('#chIn').focus(); }
+    else if (document.activeElement === $('#chIn')) $('#chIn').blur();
+  }
+  function setMenu(open) {
+    const m = $('#gmenu'); if (open === !m.hidden) return;
+    m.hidden = !open; $('#bMenu').setAttribute('aria-expanded', open);
+    if (open) { setChat(false); const f = m.querySelector('button'); if (f && matchMedia('(pointer: fine)').matches) f.focus(); }
+  }
+  async function mutePlayers() {
+    const others = S ? S.p.filter(P => !P.bot && P.id !== myPid) : [];
+    if (!others.length) { toast(mode === 'local' ? 'Bots can’t be muted, they only say nice things' : 'No other players yet'); return; }
+    const v = await pick({ title: 'Mute players', sub: 'Muted players’ messages are hidden on this device for the rest of the game. They aren’t told.', closeLabel: 'Done', buttons: others.map(P => ({ label: P.n, dot: hsl(P.hu), right: CHAT.muted.has(P.id) ? 'Muted · tap to unmute' : 'Tap to mute', value: P.id })) });
+    if (!v) return;
+    const P = S.p.find(x => x.id === v); const was = CHAT.muted.has(v);
+    was ? CHAT.muted.delete(v) : CHAT.muted.add(v);
+    toast((P ? P.n : 'Player') + (was ? ' unmuted' : ' muted')); chatRender();
+  }
+  function setupChat() {
+    $('#chQuick').innerHTML = QUICK.map(q => `<button type="button">${esc(q)}</button>`).join('');
+    $('#chEmo').innerHTML = EMO.map(q => `<button type="button" aria-label="Send ${q}">${q}</button>`).join('');
+    const quick = e => { const b = e.target.closest('button'); if (b) chatSend(b.textContent); };
+    $('#chQuick').onclick = quick; $('#chEmo').onclick = quick;
+    $('#chForm').onsubmit = e => { e.preventDefault(); const i = $('#chIn'); if (chatSend(i.value)) i.value = ''; };
+    $('#chClose').onclick = () => setChat(false);
+    $('#chMute').onclick = mutePlayers;
+    $('#bChat').onclick = () => { SND.ensure(); setChat(!chatOpen()); };
+    $('#bMenu').onclick = () => { SND.ensure(); setMenu($('#gmenu').hidden); };
+    $('#gmenu').addEventListener('click', e => { const b = e.target.closest('[role=menuitem]'); if (b) setMenu(false); });
+    $('#stage').addEventListener('pointerdown', () => { setMenu(false); setChat(false); });
+    document.addEventListener('pointerdown', e => { if (!$('#gmenu').hidden && !e.target.closest('#gmenu,#bMenu')) setMenu(false); }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheetRes) { setMenu(false); setChat(false); } });
+    const cp = $('#bChatOn'); cp.setAttribute('aria-checked', CHAT.pops);
+    cp.onclick = () => { CHAT.pops = !CHAT.pops; ls.set('de-chatpop', CHAT.pops ? '1' : '0'); cp.setAttribute('aria-checked', CHAT.pops); if (!CHAT.pops) $('#chatpops').innerHTML = ''; };
+    chatRender();
   }
 
   // ---------------- sheet (modal picker) ----------------
@@ -625,15 +747,15 @@
       if (window.ADS && ADS.native && navigator.share) { try { await navigator.share({ title: 'Deal Estate', text: 'Join my Deal Estate room ' + code + '!', url: t }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast(window.__standalone ? 'Invite link copied' : 'Room code copied: ' + t)).catch(() => toast('Room code: ' + t)); else toast('Room code: ' + t); };
     $('#bLeave').onclick = leave;
-    $('#bMenu').onclick = async () => { const v = await pick({ title: 'Leave this game?', sub: mode === 'host' ? 'Another player will take over hosting.' : mode === 'local' ? 'This practice game will end.' : 'You can rejoin with the same room code from this tab.', buttons: [{ label: 'Leave', cls: 'pri', value: 1 }] }); if (v) leave(); };
+    $('#bQuitGame').onclick = async () => { const v = await pick({ title: 'Leave this game?', sub: mode === 'host' ? 'Another player will take over hosting.' : mode === 'local' ? 'This practice game will end.' : 'You can rejoin with the same room code from this tab.', buttons: [{ label: 'Leave', cls: 'pri', value: 1 }] }); if (v) leave(); };
     $('#bEnd').onclick = endTurn;
     $('#bRes').onclick = () => { winHidden = false; if (S) renderWin(); };
     $('#bMine').onclick = () => viewPlayer(seat());
     $('#chips').onclick = e => { const b = e.target.closest('.chip'); if (b) viewPlayer(+b.dataset.p); };
     $('#hand').onclick = e => { const b = e.target.closest('.hc'); if (b) onHandCard(+b.dataset.id); };
     $('#bRules').onclick = $('#bRules2').onclick = showRules; $('#bLog').onclick = showHistory;
-    const cam = $('#bCam'); cam.onclick = () => { const v = !SCENE.auto; SCENE.setAuto(v); cam.setAttribute('aria-pressed', v); toast(v ? 'Camera follows the action' : 'Camera is yours: drag to orbit, scroll to zoom'); };
-    const snd = $('#bSnd'); snd.setAttribute('aria-pressed', SND.on); snd.onclick = () => { SND.on = !SND.on; ls.set('de-snd', SND.on ? '1' : '0'); snd.setAttribute('aria-pressed', SND.on); SND.ensure(); SND.play('tap'); };
+    const cam = $('#bCam'); cam.setAttribute('aria-checked', SCENE.auto !== false); cam.onclick = () => { const v = !SCENE.auto; SCENE.setAuto(v); cam.setAttribute('aria-checked', v); toast(v ? 'Camera follows the action' : 'Camera is yours: drag to orbit, scroll to zoom'); };
+    const snd = $('#bSnd'); snd.setAttribute('aria-checked', SND.on); snd.onclick = () => { SND.on = !SND.on; ls.set('de-snd', SND.on ? '1' : '0'); snd.setAttribute('aria-checked', SND.on); SND.ensure(); SND.play('tap'); };
     $('#win').onclick = async e => {
       const id = e.target.id;
       if ((id === 'bAgain' || id === 'bQuit') && window.ADS) await ADS.breakpoint();   // natural break: at most one full-screen ad
@@ -644,10 +766,11 @@
       if (id === 'bLook') { winHidden = true; renderWin(); }
       if (id === 'bQuit') leave();
     };
+    setupChat();
     addEventListener('resize', () => { if (S && S.ph !== 'lobby' && mode !== 'menu') { const keep = prevHand; renderHand(); prevHand = keep; } });
   }
   async function leave() {
-    closeSheet(null); $('#win').classList.remove('on');
+    closeSheet(null); setMenu(false); setChat(false); chatReset(); $('#win').classList.remove('on');
     if (mode === 'host' || mode === 'client') await leaveNet();
     mode = 'menu'; S = null; code = null;
     try { history.replaceState(null, '', location.pathname); } catch (e) { try { location.hash = ''; } catch (e2) { } }

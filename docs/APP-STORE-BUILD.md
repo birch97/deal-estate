@@ -45,7 +45,7 @@ In Xcode, select the **App** target, then **Signing & Capabilities**: pick your 
 | Offline start, no CDN | `vendor/` (three.js, mqtt.js, fonts) |
 | Notch and home-bar safe areas, no zoom | `index.html` viewport and CSS |
 | Native share sheet for invites, pointing at the public site | `app.js` (`publicUrl` in `config.js`) |
-| Player-name filter and host can remove any player (guideline 1.2) | `app.js` |
+| Player-name and chat filter, mute any player in chat, host can remove any player (guideline 1.2) | `app.js` |
 | Trademark guard: build fails on third-party game names | `scripts/check-brand.mjs` |
 
 ## Regenerating the icon
