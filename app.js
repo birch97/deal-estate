@@ -759,6 +759,8 @@
   }
 
   // ---------------- menu & flows ----------------
+  // Phones and tablets can hand a prefilled text to their Messages app; desktops copy the invite instead.
+  function canText() { return (window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()) || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); }
   function genCode() { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += a[Math.random() * a.length | 0]; return s; }
   function saveName() { myName = ($('#iName').value || '').trim().slice(0, 14) || ('Player ' + rid(2).toUpperCase()); myName = cleanName(myName); if (myName === 'Player') myName = 'Player ' + rid(2).toUpperCase(); $('#iName').value = myName; ls.set('de-name', myName); ls.set('de-hue', myHue); }
   function updateNetNote() {
@@ -770,7 +772,7 @@
     $('#iName').value = myName;
     {
       const C = window.DE_CONFIG || {}, nat = window.ADS && ADS.native;
-      if (nat) $('#bCopy').textContent = 'Share invite link';
+      $('#bCopy').textContent = (nat || canText()) ? 'Text invite' : 'Copy invite';
       $('#bInfo').onclick = $('#bInfoG').onclick = showInfo;
     }
     const av = () => { const a = $('#mAv'); a.src = avImg(myAv); a.style.borderColor = hsl(myHue); $('#avName').textContent = AV.LIST[myAv].name + ' \u00b7 ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv)); };
@@ -824,10 +826,24 @@
       const b = e.target.closest('[data-kick]'); if (!b || mode !== 'host') return; const P = S.p[+b.dataset.kick]; if (!P || P.id === myPid) return; if (!P.bot) kicked.add(P.id); S.p.splice(+b.dataset.kick, 1); commit(); };
     $('#bStart').onclick = () => { if (!isHost()) return; prevHand = new Set(); const e = DE.start(S); if (e) toast(e, 'err'); else commit(); };
     $('#bCopy').onclick = async () => {
-      const base = (window.ADS && ADS.native && window.DE_CONFIG && DE_CONFIG.publicUrl) || (location.origin + location.pathname);
-      const t = window.__standalone ? base + '#r-' + (code || '').toLowerCase() : (code || '');
-      if (window.ADS && ADS.native && navigator.share) { try { await navigator.share({ title: 'Deal Estate', text: 'Join my Deal Estate room ' + code + '!', url: t }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(() => toast(window.__standalone ? 'Invite link copied' : 'Room code copied: ' + t)).catch(() => toast('Room code: ' + t)); else toast('Room code: ' + t); };
+      // Text invite, like other apps' invite buttons: open Messages with a short note that carries the room code.
+      // The iOS app shows the Messages sheet over the game, so the room stays live while the host sends it.
+      const C = window.DE_CONFIG || {}, c = (code || '').toUpperCase();
+      const body = 'Join my Deal Estate game! Room code: ' + c + (C.appStoreUrl ? '\n' + C.appStoreUrl : '');
+      const cap = window.Capacitor, nat = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
+      const copy = () => { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(body).then(() => toast('Invite copied: room ' + c)).catch(() => toast('Room code: ' + c)); else toast('Room code: ' + c); };
+      const sms = () => { location.href = 'sms:' + (/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? '&' : '?') + 'body=' + encodeURIComponent(body); };
+      if (nat) {
+        let r = null;
+        try { const TI = cap.registerPlugin ? cap.registerPlugin('TextInvite') : cap.Plugins && cap.Plugins.TextInvite; if (TI) r = await TI.send({ body }); } catch (e) { r = null; }
+        if (r && r.status === 'sent') { toast('Invite sent'); return; }
+        if (r && (r.status === 'cancelled' || r.status === 'failed')) return;
+        if (!r) { sms(); return; } // older app build without the plugin: hand off to the Messages app
+        if (navigator.share) { try { await navigator.share({ text: body }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+        copy(); return;
+      }
+      if (canText()) { sms(); return; }
+      copy(); };
     $('#bLeave').onclick = leave;
     $('#bQuitGame').onclick = async () => { const v = await pick({ title: 'Leave this game?', sub: mode === 'host' ? 'Another player will take over hosting.' : mode === 'local' ? 'This practice game will end.' : 'You can rejoin with the same room code from this tab.', buttons: [{ label: 'Leave', cls: 'pri', value: 1 }] }); if (v) leave(); };
     $('#bEnd').onclick = endTurn;

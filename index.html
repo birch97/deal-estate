@@ -427,8 +427,8 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
   <div class="glass stack">
     <h2 class="l-h">Room</h2>
     <div class="code" id="lCode"></div>
-    <p class="note" id="lShare">Send friends the invite link, or tell them the room code to enter under Join a room.</p>
-    <button id="bCopy" class="ghost">Copy invite link</button>
+    <p class="note" id="lShare">Text friends the room code. They enter it under Join a room.</p>
+    <button id="bCopy" class="ghost">Text invite</button>
     <div><label class="l">Players (2 to 5)</label><ul class="plist" id="lPlayers"></ul></div>
     <div><label class="l">Your avatar</label><div class="avpick" id="lAvPick"></div></div>
     <p class="note" id="lWait"></p>
@@ -460,17 +460,17 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
 }
 </script>
 <!-- Bump ?v= on every release so browsers fetch the new game files instead of a cached copy. -->
-<script src="config.js?v=20261215b"></script>
-<script src="ads.js?v=20261215b"></script>
+<script src="config.js?v=20261215c"></script>
+<script src="ads.js?v=20261215c"></script>
 <script src="vendor/mqtt.min.js"></script>
-<script src="net-relay.js?v=20261215b"></script>
-<script src="matchmaker.js?v=20261215b"></script>
-<script src="engine.js?v=20261215b"></script>
+<script src="net-relay.js?v=20261215c"></script>
+<script src="matchmaker.js?v=20261215c"></script>
+<script src="engine.js?v=20261215c"></script>
 <script>
 {
   const s = document.createElement('script');
   s.src = 'vendor/three.min.js';
-  s.onload = () => { const a = document.createElement('script'); a.src = 'art.js?v=20261215b'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js?v=20261215b'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js?v=20261215b'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js?v=20261215b'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
+  s.onload = () => { const a = document.createElement('script'); a.src = 'art.js?v=20261215c'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js?v=20261215c'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js?v=20261215c'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js?v=20261215c'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
   s.onerror = () => { document.getElementById('loadmsg').textContent = 'Could not load the 3D engine. Please restart the game.'; };
   document.body.appendChild(s);
 }

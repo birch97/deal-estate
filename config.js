@@ -4,6 +4,9 @@ window.DE_CONFIG = {
   // Public web address of the game. Invite links shared from the iOS app point here,
   // so friends without the app can still join from Safari.
   publicUrl: 'https://birch97.github.io/deal-estate/',
+  // App Store page, once the app is live. When set, text invites add it under the room code
+  // so friends without the app can get it. Leave empty until then.
+  appStoreUrl: '',
   privacyUrl: 'https://birch97.github.io/deal-estate/privacy.html',
   supportUrl: 'https://birch97.github.io/deal-estate/support.html',
   termsUrl: 'https://birch97.github.io/deal-estate/terms.html',
