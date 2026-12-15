@@ -24,7 +24,7 @@ In Xcode, select the **App** target, then **Signing & Capabilities**: pick your 
 1. **Turn ads on and use real ad ids.** Ads ship switched off. In `config.js` set `ads.enabled` to `true` and `ads.testing` to `false` and put your AdMob app id and ad unit ids in `ads.appId`, `ads.banner` and `ads.interstitial`. Put the same app id in `ios/App/App/Info.plist` under `GADApplicationIdentifier`. The ids committed now are Google's public test ids.
 2. **Consent message.** In AdMob → Privacy & messaging, create a GDPR message (for EEA, UK and Switzerland players) and an IDFA explainer message, and publish them. The app already asks for consent first, then shows Apple's tracking prompt, then loads ads.
 3. **Own relay** (strongly recommended, see `BACKEND.md`). Put its address first in `config.js` → `relays`.
-4. **Your contact details.** In `config.js` → `contact`, set `developer` (your legal name), `email` (a support inbox you check daily) and `country`. They fill in the privacy policy, terms and support pages, and player and ad reports are emailed there. Answer reports within 24 hours, as the terms promise (guideline 1.2). `npm run build` warns until they're set. Make sure `privacy.html`, `terms.html` and `support.html` are live on GitHub Pages.
+4. **Support email.** `config.js` → `contact.email` fills the support, privacy and terms pages, and player and ad reports are emailed there. Answer reports within 24 hours, as the terms promise (guideline 1.2). Your name is not shown in the app; Apple shows the seller name on the App Store page.
 5. **app-ads.txt.** AdMob checks `https://<your developer website domain>/app-ads.txt`. It must sit at the root of the domain you enter as the app's Marketing URL. A project page like `birch97.github.io/deal-estate/` doesn't count; use a custom domain or a `birch97.github.io` user-site repo. The line to put in it is shown in AdMob → Apps → app-ads.txt.
 6. **App Store Connect answers.** App Privacy: Tracking Yes; Identifiers → Device ID (third-party advertising, analytics, used for tracking); Location → Coarse location; Usage data → Product interaction, Advertising data; Diagnostics → Crash, Performance, Other diagnostic data (from Google's data disclosure page). Age rating: Messaging and chat Yes, Advertising Yes, Social media No, Simulated gambling None, then Override to Higher Age Rating → 13+ (matches the privacy policy and terms). If you pick another rating, change `ads.maxAdContentRating` to match. Declare your EU trader status. Export compliance: No (already set in `Info.plist`).
 7. **Version.** Bump `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in Xcode for every upload.
@@ -41,14 +41,14 @@ In Xcode, select the **App** target, then **Signing & Capabilities**: pick your 
 | SKAdNetwork ids for AdMob | `SKAdNetworkItems` in `Info.plist` (refresh from Google's list occasionally) |
 | Export compliance | `ITSAppUsesNonExemptEncryption = false` (standard HTTPS and Web Crypto only) |
 | Consent, then ATT, then the ad SDK starts and ads load | `ads.js` |
-| "Privacy choices" button for consent regions | title screen, shown only when Google says it's required |
+| "Privacy choices" for consent regions | Help & privacy, shown only when Google says it's required |
 | Ads never during play | banner on title and lobby only; one interstitial at most after a finished game, 3 minutes apart |
 | Offline start, no CDN | `vendor/` (three.js, mqtt.js, fonts) |
 | Notch and home-bar safe areas, no zoom | `index.html` viewport and CSS |
 | Native share sheet for invites, pointing at the public site | `app.js` (`publicUrl` in `config.js`) |
 | Player-name and chat filter, block or report any player from chat, host can remove any player in the lobby (guideline 1.2) | `app.js` |
 | Terms of use with zero tolerance for abuse, agreed once before the first online room | `terms.html`, `app.js` |
-| "Report an ad" on the title screen and in the game menu when ads are on (guideline 2.5.18) | `app.js`, `index.html` |
+| "Help & privacy" (title screen and game menu) holds support, privacy policy, terms, Privacy choices and "Report an ad" (guideline 2.5.18) | `app.js`, `index.html` |
 | Ad SDK starts only after consent; ad content capped at the age rating | `ads.js`, `config.js` → `ads.maxAdContentRating` |
 | Font licenses shipped with the fonts | `vendor/fonts/OFL-*.txt` |
 | Trademark guard: build fails on third-party game names | `scripts/check-brand.mjs` |

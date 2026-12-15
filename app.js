@@ -366,15 +366,30 @@
     if (!v) return;
     sendReport('Ad report', 'Ad: ' + v + '\nTime: ' + new Date().toISOString() + '\nWhat it showed, or the advertiser’s name:\n');
   }
+  // Help & privacy: one small link on the title screen and in the game menu opens this list, so the legal pages,
+  // contact and privacy controls are one tap away without filling the title screen.
+  async function showInfo() {
+    const C = window.DE_CONFIG || {}, nat = window.ADS && ADS.native;
+    const url = (k, f) => (nat && C[k]) || f;
+    const B = [
+      { label: 'Support & contact', value: () => window.open(url('supportUrl', 'support.html'), '_blank', 'noopener') },
+      { label: 'Privacy policy', value: () => window.open(url('privacyUrl', 'privacy.html'), '_blank', 'noopener') },
+      { label: 'Terms of use', value: () => window.open(url('termsUrl', 'terms.html'), '_blank', 'noopener') },
+    ];
+    if (window.ADS && ADS.hasPrivacyOptions) B.push({ label: 'Privacy choices', right: 'Ads and consent', value: () => ADS.privacyChoices() });
+    if (window.ADS && ADS.reportable) B.push({ label: 'Report an ad', value: reportAd });
+    const v = await pick({ title: 'Help & privacy', buttons: B, closeLabel: 'Close' });
+    if (v) v();
+  }
   // Terms of use, agreed once before the first online room (Apple 1.2, UK Online Safety Act).
   const TERMS_V = '1';
   async function agreeTerms() {
     if (ls.get('de-terms') === TERMS_V) return true;
     const C = window.DE_CONFIG || {}, url = (window.ADS && ADS.native && C.termsUrl) || 'terms.html';
     for (;;) {
-      const v = await pick({ title: 'Before you play online', sub: 'Online rooms have chat. Be kind: there is zero tolerance for harassment, hate, threats or sexual content. Offensive words are filtered, you can block or report anyone, and players who break the rules are removed. By continuing you agree to the Terms of Use.', buttons: [
+      const v = await pick({ title: 'Play nice', sub: 'Online rooms have chat. Abuse isn’t tolerated: you can block or report anyone. By continuing you agree to the Terms of Use.', buttons: [
         { label: 'I agree', cls: 'pri', value: 'ok' },
-        { label: 'Read the Terms of Use', value: 'read' },
+        { label: 'Read the terms', value: 'read' },
       ] });
       if (v === 'ok') { ls.set('de-terms', TERMS_V); return true; }
       if (v === 'read') { window.open(url, '_blank', 'noopener'); continue; }
@@ -755,16 +770,8 @@
     $('#iName').value = myName;
     {
       const C = window.DE_CONFIG || {}, nat = window.ADS && ADS.native;
-      if (nat && C.privacyUrl) $('#aPriv').href = C.privacyUrl;
-      if (nat && C.supportUrl) $('#aSupport').href = C.supportUrl;
-      if (nat && C.termsUrl) $('#aTerms').href = C.termsUrl;
-      const ra = $('#bReportAd'), rg = $('#bReportAdG'); ra.onclick = rg.onclick = () => reportAd();
-      const showRa = () => { ra.hidden = rg.hidden = !(window.ADS && ADS.reportable); };
-      showRa(); addEventListener('de-ads-ready', showRa);
       if (nat) $('#bCopy').textContent = 'Share invite link';
-      const pc = $('#bPrivChoices'); pc.onclick = () => ADS.privacyChoices();
-      const showPc = () => { pc.hidden = !(window.ADS && ADS.hasPrivacyOptions); };
-      showPc(); addEventListener('de-ads-ready', showPc);
+      $('#bInfo').onclick = $('#bInfoG').onclick = showInfo;
     }
     const av = () => { const a = $('#mAv'); a.src = avImg(myAv); a.style.borderColor = hsl(myHue); $('#avName').textContent = AV.LIST[myAv].name + ' \u00b7 ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv)); };
     $('#avPick').innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="false" title="${esc(d.name)}" aria-label="${esc(d.name)}"><img alt="" src="${avImg(i)}"></button>`).join('');
