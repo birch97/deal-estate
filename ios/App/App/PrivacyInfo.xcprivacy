@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- App privacy manifest. The Google Mobile Ads and UMP SDKs ship their own manifests, which Xcode merges into the
+<!-- App privacy manifest (app code only). The Google Mobile Ads and UMP SDKs ship their own manifests, which Xcode merges into the
      privacy report; this file covers the app's own code. Keep it in step with the App Privacy answers in App Store Connect. -->
 <plist version="1.0">
 <dict>
+	<!-- The app's own code does no tracking and contacts no tracking domains. Google's ad SDK declares its own
+	     tracking and tracking domains in the manifest it ships, which Xcode merges into the privacy report. -->
 	<key>NSPrivacyTracking</key>
-	<true/>
+	<false/>
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
 	<key>NSPrivacyCollectedDataTypes</key>
