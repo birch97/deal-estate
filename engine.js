@@ -157,9 +157,12 @@
     for (let i = 0; i < NAV; i++) if (!used.includes(i)) return i;
     return 0;
   }
-  function addPlayer(S, id, n, hu, bot, av) {
+  // lv is a bot's difficulty: 0 Easy, 1 Medium, 2 Hard
+  function addPlayer(S, id, n, hu, bot, av, lv) {
     if (S.ph !== 'lobby' || S.p.length >= 5 || S.p.some(p => p.id === id)) return false;
-    S.p.push({ id, n: String(n || 'Player').slice(0, 14), hu: hu | 0, av: freeAvatar(S, av == null ? -1 : av), bot: bot ? 1 : 0, away: 0, h: [], b: [], s: [] });
+    const P = { id, n: String(n || 'Player').slice(0, 14), hu: hu | 0, av: freeAvatar(S, av == null ? -1 : av), bot: bot ? 1 : 0, away: 0, h: [], b: [], s: [] };
+    if (bot) { P.lv = lv == null ? 1 : lv; P.lv = botLevel(P); }
+    S.p.push(P);
     return true;
   }
   function log(S, m, pi, k, x) { S.ln++; S.log.push({ n: S.ln, m, p: pi == null ? -1 : pi, k: k || '', x: x == null ? 0 : x }); if (S.log.length > 7) S.log.shift(); }
@@ -472,7 +475,8 @@
     return out;
   }
   function hasNo(P) { return P.h.some(id => D[id].t === 'a' && D[id].a === 'no'); }
-  function botMove(S, pi) {
+  // Easy bot: the original fixed-priority player. Plays every property at once and rarely plans ahead.
+  function easyMove(S, pi) {
     const P = S.p[pi];
     if (S.ph === 'roll') return rollWaiting(S).includes(pi) ? { k: 'roll' } : null;
     if (S.ph !== 'play') return null;
@@ -563,7 +567,302 @@
   }
   function keepScore(id) { const d = D[id]; if (d.t === 'p' || d.t === 'w') return 50 + d.v; if (d.t === 'a' && (d.a === 'no' || d.a === 'brk')) return 60; return d.v; }
 
+  // ---------- Medium and Hard bots ----------
+  // Both score whole positions instead of following a fixed card order. They only use what a person at the
+  // table could know: their own hand, everything face up, the discard pile and how many cards each player holds.
+  // Medium looks one play ahead. Hard plans its whole turn (up to three plays), holds loose properties back when
+  // they are likely to be swiped, keeps cash in the bank as a shield, counts the Nope and steal cards already
+  // seen, and goes after whoever is closest to winning.
+  const LV = ['Easy', 'Medium', 'Hard'];
+  // P.lv is 0, 1 or 2 (names like 'hard' are accepted too). Bots from older saves play Easy; a person who is away gets Medium.
+  function botLevel(P) {
+    if (!P) return 1;
+    let v = P.lv; if (typeof v === 'string') v = LV.findIndex(n => n.toLowerCase() === v.toLowerCase());
+    return v != null && v >= 0 ? Math.max(0, Math.min(2, v | 0)) : (P.bot ? 0 : 1);
+  }
+  const CFG = [null,
+    { depth: 1, beam: 1, risk: 0, nopeOdds: 0, lead: 0.45, rest: 0.15, noise: 2.2, hold: 0.62, wild: 0, shield: 6 },
+    { depth: 3, beam: 5, risk: 1, nopeOdds: 1, lead: 0.85, rest: 0.3, noise: 0, hold: 0.62, wild: 1, shield: 9 }];
+
+  // Copy only what a simulation needs. The draw pile is left empty so a simulated Payday cannot peek at it.
+  function simClone(S) {
+    return Object.assign({}, S, {
+      p: S.p.map(P => Object.assign({}, P, { h: P.h.slice(), b: P.b.slice(), s: P.s.map(s => ({ c: s.c, k: s.k.slice(), h: s.h, t: s.t })) })),
+      deck: [], disc: [], log: [], roll: null, ack: {},
+      pend: S.pend ? JSON.parse(JSON.stringify(S.pend)) : null, _adj: S._adj || 0,
+    });
+  }
+  // a scratch copy of one player's table, for what-if checks
+  function tableCopy(P) { return { s: P.s.map(s => ({ c: s.c, k: s.k.slice(), h: s.h, t: s.t })), b: [], h: [] }; }
+  const countIn = (ids, pred) => ids.reduce((n, id) => n + (pred(D[id]) ? 1 : 0), 0);
+  const isA = a => d => d.t === 'a' && d.a === a;
+  // What the bot can infer about hidden cards: how many Nope and steal cards are still unaccounted for.
+  function knowledge(S, pi) {
+    const P = S.p[pi];
+    const pool = S.deck.length + S.p.reduce((n, Q, i) => n + (i === pi ? 0 : Q.h.length), 0);
+    const seen = S.disc.concat(P.h);
+    return {
+      pool: Math.max(1, pool),
+      nopes: Math.max(0, 3 - countIn(seen, isA('no'))),
+      steals: Math.max(0, 7 - countIn(seen, d => d.t === 'a' && (d.a === 'sly' || d.a === 'swap'))),
+      takeovers: Math.max(0, 2 - countIn(seen, isA('brk'))),
+    };
+  }
+  // chance that a player holding n hidden cards has at least one of k copies in a pool of size N
+  function pHolds(k, n, N) { if (k <= 0 || n <= 0) return 0; let q = 1; for (let i = 0; i < n; i++) q *= Math.max(0, 1 - k / Math.max(1, N - i)); return 1 - q; }
+
+  const FULLV = [0, 26, 62];
+  // Value of a player's table. `risk` (0..1) discounts loose properties that an opponent could swipe.
+  function tableScore(P, risk) {
+    const fc = fullColors(P); if (fc.length >= 3) return 1000;
+    let sc = FULLV[fc.length];
+    const bestPart = {};
+    P.s.forEach(s => {
+      const C = COL[s.c];
+      if (isFull(s)) { sc += C.r[C.sz - 1] * 0.6 + (s.h != null ? 3 : 0) + (s.t != null ? 4 : 0); return; }
+      if (fc.includes(s.c)) { sc += s.k.length * 0.8; return; }
+      bestPart[s.c] = Math.max(bestPart[s.c] || 0, s.k.length);
+    });
+    Object.keys(bestPart).forEach(c => {
+      const C = COL[c], n = bestPart[c], need = C.sz - n, ratio = n / C.sz;
+      let v = 16 * ratio * ratio + (need === 1 ? 3.5 : 0) + C.r[n - 1] * 0.35;
+      sc += v * (1 - risk * (need === 1 ? 1.2 : 0.8));
+    });
+    return sc;
+  }
+  function bankVal(b, shield) { return Math.min(b, shield) * 1.15 + Math.max(0, b - shield) * 0.55; }
+  // value of one card kept in hand
+  function handCardVal(S, pi, id, ctx) {
+    const P = S.p[pi], d = D[id], nOpp = S.p.length - 1;
+    if (d.t === 'm') return d.v * 0.5;
+    if (d.t === 'p' || d.t === 'w') {
+      const Q = tableCopy(P);
+      const before = tableScore(Q, 0); addProp(Q, id, bestColor(Q, id));
+      return Math.max(0.5, (Math.min(tableScore(Q, 0), 200) - before)) * ctx.cfg.hold;
+    }
+    if (d.t === 'r') {
+      let best = 0; d.cs.forEach(c => { best = Math.max(best, rentFor(P, c)); });
+      return 0.6 + best * (d.multi ? 1 : nOpp) * 0.35;
+    }
+    switch (d.a) {
+      case 'no': return 5.2;
+      case 'brk': return S.p.some((Q, i) => i !== pi && Q.s.some(isFull)) ? 8 : 4;
+      case 'sly': return 3; case 'swap': return 2.4; case 'debt': return 2.6;
+      case 'bday': return 0.8 + 0.6 * nOpp; case 'go': return 2.2; case 'dbl': return 1.2;
+      case 'house': case 'hotel': return P.s.some(s => isFull(s) && !NOBUILD[s.c]) ? 2.2 : 1;
+    }
+    return d.v * 0.5;
+  }
+  // Score the position for player `me`. Own hand counts (best 7 cards, since the rest would be discarded).
+  function evalState(S, me, ctx) {
+    if (S.ph === 'over') return S.win === me ? 1e4 : -1e4;
+    const cfg = ctx.cfg, P = S.p[me];
+    let mine = tableScore(P, cfg.risk ? ctx.risk : 0) + bankVal(bankTotal(P), cfg.shield);
+    const hv = P.h.map(id => handCardVal(S, me, id, ctx)).sort((a, b) => b - a);
+    hv.slice(0, 7).forEach(v => { mine += v; });
+    const opp = [];
+    S.p.forEach((Q, i) => { if (i !== me) opp.push(tableScore(Q, 0) + bankVal(bankTotal(Q), 8) * 0.6 + Q.h.length * 1.1); });
+    let lead = 0, sum = 0; opp.forEach(v => { lead = Math.max(lead, v); sum += v; });
+    const rest = opp.length > 1 ? (sum - lead) / (opp.length - 1) : 0;
+    return mine - cfg.lead * lead - cfg.rest * rest + (S._adj || 0);
+  }
+
+  // Let pending actions in a simulation play out: targets pay the way a plain player would and never Nope.
+  function simResolve(S) {
+    for (let guard = 0; S.pend && guard < 12; guard++) {
+      const w = waiting(S)[0]; if (!w) { S.pend = null; break; }
+      const pay = S.pend.k === 'pay' && w.t.turn === 't' ? choosePay(S, w.who, w.t.amt) : [];
+      if (respond(S, w.who, { k: 'ok', tgi: w.tgi, pay })) { S.pend = null; break; }
+    }
+  }
+
+  // All sensible moves for `pi` right now. Identical cards are tried once.
+  function genMoves(S, pi, ctx) {
+    const P = S.p[pi], out = [], seen = new Set();
+    const opp = S.p.map((_, i) => i).filter(i => i !== pi);
+    const push = (sig, m) => { if (!seen.has(sig)) { seen.add(sig); out.push(m); } };
+    if (S.plays < 3) P.h.forEach(id => {
+      const d = D[id];
+      const key = d.t === 'm' ? 'm' + d.v : d.t === 'a' ? 'a' + d.a : d.t === 'r' ? 'r' + d.cs.join('') : 'c' + id;
+      if (d.t !== 'p' && d.t !== 'w') push('b' + (d.t === 'm' ? key : 'v' + d.v + key), { k: 'play', id, as: 'bank' });
+      if (d.t === 'p') push(key, { k: 'play', id });
+      else if (d.t === 'w') {
+        const cs = d.multi ? d.cs.filter(c => P.s.some(s => s.c === c && !isFull(s))) : d.cs;
+        cs.forEach(c => push(key + c, { k: 'play', id, c }));
+      } else if (d.t === 'r') {
+        const dl = P.h.filter(x => isA('dbl')(D[x]));
+        d.cs.forEach(c => {
+          if (!rentFor(P, c)) return;
+          for (let nd = 0; nd <= Math.min(dl.length, 2 - S.plays); nd++) {
+            (d.multi ? opp : [0]).forEach(tp => { if (!d.multi || assetTotal(S.p[tp]) > 0) push(key + c + nd + '/' + tp, { k: 'play', id, c, dbl: dl.slice(0, nd), tp }); });
+          }
+        });
+      } else if (d.t === 'a') {
+        if (d.a === 'go') push(key, { k: 'play', id });
+        else if (d.a === 'house' || d.a === 'hotel') P.s.forEach((s, si) => {
+          if (isFull(s) && !NOBUILD[s.c] && (d.a === 'house' ? s.h == null : s.h != null && s.t == null)) push(key + si, { k: 'play', id, si });
+        });
+        else if (d.a === 'debt') opp.forEach(tp => { if (assetTotal(S.p[tp]) > 0) push(key + tp, { k: 'play', id, tp }); });
+        else if (d.a === 'bday') { if (opp.some(i => assetTotal(S.p[i]) > 0)) push(key, { k: 'play', id }); }
+        else if (d.a === 'brk') opp.forEach(tp => S.p[tp].s.forEach((s, si) => { if (isFull(s)) push(key + tp + '/' + si, { k: 'play', id, tp, si }); }));
+        else if (d.a === 'sly') opp.forEach(tp => S.p[tp].s.forEach(s => { if (!isFull(s)) s.k.forEach(tc => push(key + tc, { k: 'play', id, tp, tc })); }));
+        else if (d.a === 'swap') {
+          // give away my least useful loose card, take the card that helps me most
+          const mineLoose = []; P.s.forEach(s => { if (!isFull(s)) s.k.forEach(mc => mineLoose.push({ mc, w: s.k.length / COL[s.c].sz + D[mc].v / 20 })); });
+          mineLoose.sort((a, b) => a.w - b.w);
+          const theirs = []; opp.forEach(tp => S.p[tp].s.forEach(s => { if (!isFull(s)) s.k.forEach(tc => {
+            const have = P.s.filter(x => x.c === s.c && !isFull(x)).reduce((n, x) => Math.max(n, x.k.length), 0);
+            theirs.push({ tp, tc, w: have / COL[s.c].sz + s.k.length / COL[s.c].sz * 0.4 + D[tc].v / 20 });
+          }); }));
+          theirs.sort((a, b) => b.w - a.w);
+          theirs.slice(0, 6).forEach(T => mineLoose.slice(0, 3).forEach(M => push(key + T.tc + '/' + M.mc, { k: 'play', id, tp: T.tp, tc: T.tc, mc: M.mc })));
+        }
+      }
+    });
+    // Re-colouring a wild is free: only consider it when it finishes a set, so it can never loop.
+    if (ctx.cfg.wild) {
+      const nFull = fullColors(P).length;
+      P.s.forEach(s => s.k.forEach(id => {
+        const d = D[id]; if (d.t !== 'w') return;
+        d.cs.forEach(c => {
+          if (c === s.c || !P.s.some(x => x.c === c)) return;
+          const Q = tableCopy(P);
+          const qs = Q.s.find(x => x.k.includes(id)); qs.k.splice(qs.k.indexOf(id), 1); Q.s.push({ c, k: [id], h: null, t: null }); normalize(Q);
+          if (fullColors(Q).length > nFull) push('w' + id + c, { k: 'move', id, c });
+        });
+      }));
+    }
+    return out;
+  }
+
+  // Apply one move to a copy and score it, letting any action it starts resolve.
+  function tryMove(S, pi, m, ctx) {
+    const c = simClone(S);
+    if (apply(c, pi, m)) return null;
+    if (m.k === 'play' && D[m.id].t === 'a' && D[m.id].a === 'go') c._adj += 4.4 + (S.plays === 0 ? 0.4 : 0); // two unseen cards
+    if (c.pend) {
+      const tg = c.pend.tg.map(t => t.p);
+      let p = 0;
+      if (ctx.cfg.nopeOdds && ctx.know.nopes && tg.length === 1) p = pHolds(ctx.know.nopes, S.p[tg[0]].h.length, ctx.know.pool) * 0.85;
+      if (p > 0) {
+        const cancelled = simClone(c); cancelled.pend = null;
+        const vc = evalState(cancelled, pi, ctx);
+        simResolve(c);
+        const vr = evalState(c, pi, ctx);
+        if (c.ph === 'over') return { st: c, v: vr * (1 - p) + vc * p };
+        c._adj += p * (vc - vr);
+      } else simResolve(c);
+    }
+    return { st: c, v: evalState(c, pi, ctx) + (ctx.cfg.noise ? (Math.random() - 0.5) * ctx.cfg.noise : 0) };
+  }
+
+  // Plan the rest of the turn with a small beam search and return its first move.
+  function planTurn(S, pi, ctx) {
+    const cfg = ctx.cfg;
+    let best = { first: null, v: evalState(simClone(S), pi, ctx) };
+    let beam = [{ st: S, first: null }];
+    for (let depth = 0; depth < cfg.depth && beam.length; depth++) {
+      const next = [];
+      for (const node of beam) {
+        if (node.st.ph !== 'play') continue;
+        for (const m of genMoves(node.st, pi, ctx)) {
+          const r = tryMove(node.st, pi, m, ctx); if (!r) continue;
+          const n = { st: r.st, first: node.first || m, v: r.v };
+          next.push(n);
+          if (n.v > best.v + 1e-6) best = n;
+        }
+      }
+      next.sort((a, b) => b.v - a.v); beam = next.slice(0, cfg.beam);
+    }
+    return best.first;
+  }
+
+  // Pay a debt losing as little as possible: try several payment sets and keep the best-scoring one.
+  function smartPay(S, pi, amt, ctx) {
+    const P = S.p[pi], all = payables(P);
+    const total = all.reduce((t, id) => t + D[id].v, 0);
+    if (total <= amt) return all;
+    const cands = [choosePay(S, pi, amt)];
+    // how much each card is worth to me
+    const base = tableScore(P, 0);
+    const loss = {};
+    all.forEach(id => {
+      if (P.b.includes(id)) { loss[id] = D[id].v * 1.0; return; }
+      const Q = tableCopy(P);
+      removeCard(Q, id); normalize(Q);
+      loss[id] = Math.max(0.1, base - tableScore(Q, 0));
+    });
+    const greedy = (order) => {
+      const out = []; let s = 0;
+      for (const id of order) { if (s >= amt) break; out.push(id); s += D[id].v; }
+      // drop anything no longer needed, most valuable first
+      out.slice().sort((a, b) => loss[b] - loss[a]).forEach(id => { if (s - D[id].v >= amt) { out.splice(out.indexOf(id), 1); s -= D[id].v; } });
+      return out;
+    };
+    cands.push(greedy(all.slice().sort((a, b) => loss[a] / D[a].v - loss[b] / D[b].v)));
+    cands.push(greedy(all.slice().sort((a, b) => loss[a] - loss[b])));
+    all.filter(id => D[id].v >= amt).sort((a, b) => loss[a] - loss[b]).slice(0, 3).forEach(id => cands.push([id]));
+    let best = cands[0], bv = -Infinity;
+    const w = waiting(S).find(x => x.who === pi);
+    cands.forEach(pay => {
+      const sum = pay.reduce((t, id) => t + D[id].v, 0); if (sum < amt) return;
+      let v;
+      if (w && S.pend) { const c = simClone(S); if (respond(c, pi, { k: 'ok', tgi: w.tgi, pay })) return; v = evalState(c, pi, ctx); }
+      else v = -pay.reduce((t, id) => t + loss[id], 0);
+      if (v > bv) { bv = v; best = pay; }
+    });
+    return best;
+  }
+
+  // Answer an action: pay, hand over, or Nope it, whichever leaves the better position.
+  function smartRespond(S, pi, w, ctx) {
+    const pd = S.pend, t = w.t, P = S.p[pi];
+    if (t.turn === 't') {
+      const pay = pd.k === 'pay' ? smartPay(S, pi, t.amt, ctx) : [];
+      const ok = { k: 'ok', tgi: w.tgi, pay };
+      if (!hasNo(P)) return ok;
+      const a = simClone(S); respond(a, pi, ok); const vOk = evalState(a, pi, ctx);
+      const b = simClone(S); respond(b, pi, { k: 'no', tgi: w.tgi });
+      // the attacker may Nope back if they still could hold one
+      const back = ctx.cfg.nopeOdds ? pHolds(Math.max(0, ctx.know.nopes - 1), S.p[pd.by].h.length, ctx.know.pool) * 0.7 : 0;
+      respond(b, pd.by, { k: 'ok', tgi: w.tgi }); const vNo = evalState(b, pi, ctx);
+      const exp = vNo * (1 - back) + Math.min(vOk, evalState(a, pi, ctx) - 5) * back;
+      return exp > vOk + 0.5 ? { k: 'no', tgi: w.tgi } : ok;
+    }
+    // my action was Noped: Nope back if the action is worth more than the card
+    if (!hasNo(P)) return { k: 'ok', tgi: w.tgi };
+    const a = simClone(S); respond(a, pi, { k: 'ok', tgi: w.tgi }); simResolve(a); const vOk = evalState(a, pi, ctx);
+    const b = simClone(S); respond(b, pi, { k: 'no', tgi: w.tgi }); simResolve(b); const vNo = evalState(b, pi, ctx);
+    return vNo > vOk + 0.5 ? { k: 'no', tgi: w.tgi } : { k: 'ok', tgi: w.tgi };
+  }
+
+  function discardPick(S, pi, ctx) {
+    const P = S.p[pi], over = P.h.length - 7; if (over <= 0) return [];
+    return P.h.map(id => ({ id, v: handCardVal(S, pi, id, ctx) })).sort((a, b) => a.v - b.v).slice(0, over).map(x => x.id);
+  }
+
+  function botMove(S, pi) {
+    const P = S.p[pi]; if (!P) return null;
+    const lv = botLevel(P);
+    if (!lv) return easyMove(S, pi);
+    if (S.ph === 'roll') return rollWaiting(S).includes(pi) ? { k: 'roll' } : null;
+    if (S.ph !== 'play') return null;
+    const know = knowledge(S, pi), cfg = CFG[lv];
+    // Chance that an opponent is holding a Swipe or Swap for a loose property left on the table.
+    const nOpp = S.p.length - 1, oppHand = S.p.reduce((n, Q, i) => n + (i === pi ? 0 : Q.h.length), 0) / Math.max(1, nOpp);
+    const risk = Math.min(0.75, pHolds(know.steals, Math.round(oppHand) + 2, know.pool) * (1 + 0.35 * (nOpp - 1)) * cfg.risk);
+    const ctx = { cfg, know, risk };
+    if (S.pend) {
+      const w = waiting(S).find(x => x.who === pi); if (!w) return null;
+      return smartRespond(S, pi, w, ctx);
+    }
+    if (S.turn !== pi) return null;
+    const m = S.plays < 3 || cfg.wild ? planTurn(S, pi, ctx) : null;
+    if (m) return m;
+    return { k: 'end', disc: discardPick(S, pi, ctx) };
+  }
+
   const API = { COL, CK, ACT, D, NOBUILD, cardName, shuffle, isFull, fullColors, bankTotal, setOf, inFullSet, rentFor, payables, assetTotal, normalize,
-    newGame, addPlayer, freeAvatar, NAV, start, apply, waiting, rollWaiting, botMove, choosePay, PEND_WORD };
+    newGame, addPlayer, freeAvatar, NAV, start, apply, waiting, rollWaiting, botMove, choosePay, PEND_WORD, LV, botLevel, easyMove, _CFG: CFG };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.DE = API;
 })(typeof window !== 'undefined' ? window : globalThis);

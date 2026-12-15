@@ -29,7 +29,8 @@
   let myHue = +(ls.get('de-hue') || HUES[Math.random() * HUES.length | 0]);
   let myAv = ls.get('de-av') != null ? +ls.get('de-av') : (Math.random() * 5 | 0);
   const avImg = i => { const t = window.AV ? AV.thumbnails() : []; return t[i | 0] || ''; };
-  let S = null, mode = 'menu', code = null, botN = +(ls.get('de-bots') || 2);
+  let S = null, mode = 'menu', code = null, botN = +(ls.get('de-bots') || 2), botLv = Math.max(0, Math.min(2, +(ls.get('de-lv') ?? 1) || 0));
+  const LV_HINT = ['Plays fast and loose. Good for learning the cards.', 'Plans each play, pays smart and saves Nope! for big hits.', 'Plans whole turns, guards its properties, counts cards and hunts the leader.'];
   let lastLogN = 0, prevHand = new Set(), lastErrN = 0;
   const seat = () => S ? S.p.findIndex(p => p.id === myPid) : -1;
   const isHost = () => mode === 'host' || mode === 'local';
@@ -578,7 +579,7 @@
     const me = seat(); const n = S.p.length; const order = S.p.map((_, i) => (Math.max(me, 0) + i) % n);
     $('#chips').innerHTML = order.map(i => {
       const P = S.p[i]; const fc = fullColors(P).length;
-      return `<button class="chip ${S.turn === i && S.ph === 'play' ? 'turn' : ''} ${P.away ? 'away' : ''}" data-p="${i}" aria-label="View ${esc(P.n)}’s table"><span class="av" style="border-color:${hsl(P.hu)}"><img alt="" src="${avImg(P.av)}"></span><span class="nm">${esc(P.n)}${i === me ? ' (you)' : ''}${P.bot ? ' · bot' : ''}</span><span class="st">${P.h.length} card${P.h.length === 1 ? "" : "s"} · ${money(bankTotal(P))}<span class="sets">${[0, 1, 2].map(k => `<i class="${k < fc ? 'f' : ''}"></i>`).join('')}</span></span></button>`;
+      return `<button class="chip ${S.turn === i && S.ph === 'play' ? 'turn' : ''} ${P.away ? 'away' : ''}" data-p="${i}" aria-label="View ${esc(P.n)}’s table"><span class="av" style="border-color:${hsl(P.hu)}"><img alt="" src="${avImg(P.av)}"></span><span class="nm">${esc(P.n)}${i === me ? ' (you)' : ''}${P.bot ? ' · ' + DE.LV[DE.botLevel(P)].toLowerCase() + ' bot' : ''}</span><span class="st">${P.h.length} card${P.h.length === 1 ? "" : "s"} · ${money(bankTotal(P))}<span class="sets">${[0, 1, 2].map(k => `<i class="${k < fc ? 'f' : ''}"></i>`).join('')}</span></span></button>`;
     }).join('');
   }
   const TORD = { p: 0, w: 1, m: 2, r: 3, a: 4 };
@@ -669,7 +670,7 @@
     $('#lCode').textContent = code || '';
     const host = mode === 'host';
     const list = S ? S.p : [];
-    $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? '<span class="tagx">bot</span>' : ''}${host && P.id !== myPid ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
+    $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? (host ? `<button class="lvb" data-lvp="${i}" aria-label="${esc(P.n)} is a ${DE.LV[DE.botLevel(P)]} bot. Tap to change">${DE.LV[DE.botLevel(P)]} bot</button>` : `<span class="tagx">${DE.LV[DE.botLevel(P)]} bot</span>`) : ''}${host && P.id !== myPid ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
     const me = seat();
     $('#lWait').textContent = !S ? noHostText()
       : host ? (list.length < 2 ? 'Waiting for friends to join. You can also add bots.' : 'Ready when you are.')
@@ -715,6 +716,8 @@
     sw.onclick = e => { const b = e.target.closest('button'); if (!b) return; myHue = +b.dataset.h; sw.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); av(); }; av();
     const bc = $('#botCount'); const drawBc = () => { bc.innerHTML = [1, 2, 3, 4].map(n => `<button data-n="${n}" aria-pressed="${n === botN}" aria-label="${n} bot${n > 1 ? 's' : ''}">${n}</button>`).join(''); };
     drawBc(); bc.onclick = e => { const b = e.target.closest('button'); if (!b) return; botN = +b.dataset.n; ls.set('de-bots', botN); drawBc(); };
+    const bl = $('#botLv'); const drawLv = () => { bl.innerHTML = DE.LV.map((n, i) => `<button data-lv="${i}" aria-pressed="${i === botLv}">${n}</button>`).join(''); $('#botLvHint').textContent = LV_HINT[botLv]; };
+    drawLv(); bl.onclick = e => { const b = e.target.closest('button'); if (!b) return; botLv = +b.dataset.lv; ls.set('de-lv', botLv); drawLv(); };
     const m = /^#r-([a-z0-9]{4,6})$/i.exec(location.hash || '');
     if (m) { $('#iCode').value = m[1].toUpperCase(); const j = $('#joinHint'); j.style.display = ''; j.textContent = 'You’re invited to room ' + m[1].toUpperCase() + '. Enter your name, then press Join.'; }
     $('#bCreate').onclick = async () => {
@@ -735,11 +738,14 @@
       saveName(); mode = 'local'; code = 'PRACTICE';
       S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv);
       const names = DE.shuffle(BOTS.slice()); const hues = DE.shuffle(HUES.filter(h => h !== myHue));
-      for (let i = 0; i < botN; i++) DE.addPlayer(S, 'bot' + i, names[i], hues[i], 1);
+      for (let i = 0; i < botN; i++) DE.addPlayer(S, 'bot' + i, names[i], hues[i], 1, null, botLv);
       lastLogN = 0; prevHand = new Set(); DE.start(S); commit();
     };
-    $('#bAddBot').onclick = () => { if (mode !== 'host' || !S) return; const used = S.p.map(p => p.n); const nm = BOTS.find(n => !used.includes(n)) || 'Bot'; const hu = HUES.find(h => !S.p.some(p => p.hu === h)) || 0; DE.addPlayer(S, 'bot' + rid(5), nm, hu, 1); commit(); };
-    $('#lPlayers').onclick = e => { const b = e.target.closest('[data-kick]'); if (!b || mode !== 'host') return; const P = S.p[+b.dataset.kick]; if (!P || P.id === myPid) return; if (!P.bot) kicked.add(P.id); S.p.splice(+b.dataset.kick, 1); commit(); };
+    $('#bAddBot').onclick = () => { if (mode !== 'host' || !S) return; const used = S.p.map(p => p.n); const nm = BOTS.find(n => !used.includes(n)) || 'Bot'; const hu = HUES.find(h => !S.p.some(p => p.hu === h)) || 0; DE.addPlayer(S, 'bot' + rid(5), nm, hu, 1, null, botLv); commit(); };
+    $('#lPlayers').onclick = e => {
+      const lb = e.target.closest('[data-lvp]');
+      if (lb) { if (mode !== 'host' || !S || S.ph !== 'lobby') return; const P = S.p[+lb.dataset.lvp]; if (!P || !P.bot) return; P.lv = (DE.botLevel(P) + 1) % 3; botLv = P.lv; ls.set('de-lv', botLv); commit(); return; }
+      const b = e.target.closest('[data-kick]'); if (!b || mode !== 'host') return; const P = S.p[+b.dataset.kick]; if (!P || P.id === myPid) return; if (!P.bot) kicked.add(P.id); S.p.splice(+b.dataset.kick, 1); commit(); };
     $('#bStart').onclick = () => { if (!isHost()) return; prevHand = new Set(); const e = DE.start(S); if (e) toast(e, 'err'); else commit(); };
     $('#bCopy').onclick = async () => {
       const base = (window.ADS && ADS.native && window.DE_CONFIG && DE_CONFIG.publicUrl) || (location.origin + location.pathname);
@@ -785,7 +791,8 @@
       <h3>Money and paying</h3><ul><li>Money and action cards can be banked for their value. Properties can’t.</li><li>When you owe, pay from your bank and table properties, never from your hand. No change is given.</li><li>If you can’t cover it, you pay everything you have. The Rainbow Wild has no cash value.</li></ul>
       <h3>Sets and rent</h3><ul><li>Each color needs a set size shown on its card (2 to 4). Rent grows with each card you own.</li><li>A two-color Rent card charges <b>every</b> player. The any-color Rent charges one player.</li><li>Double Rent doubles a Rent card you play and counts as a play. You can stack two.</li><li>House adds $3M, Hotel adds $4M, on complete sets (not Transit or Utilities).</li></ul>
       <h3>Actions</h3><ul><li><b>Swipe:</b> take one property not in a complete set.</li><li><b>Swap:</b> trade one of your loose properties for one of theirs.</li><li><b>Hostile Takeover:</b> take a complete set, buildings included.</li><li><b>Collect Debt:</b> one player pays $5M. <b>Party Time!:</b> everyone pays $2M.</li><li><b>Payday:</b> draw 2 more cards.</li><li><b>Nope!:</b> cancel an action against you. Nopes can be Noped back.</li></ul>
-      <h3>Online</h3><p>Create a room and send the code to friends. The game keeps going if someone drops: after 20 seconds away, a bot plays their moves until they return.</p></div>`
+      <h3>Online</h3><p>Create a room and send the code to friends. The game keeps going if someone drops: after 20 seconds away, a bot plays their moves until they return.</p>
+      <h3>Bots</h3><p>Pick Easy, Medium or Hard before you play. In an online lobby the host can tap a bot’s level to change it. Easy plays every card as it comes. Medium plans each play and pays without giving up its best sets. Hard plans its whole turn, holds loose properties back so they can’t be swiped, keeps cash in the bank as a shield, counts the Nope! cards already played and goes after whoever is closest to winning.</p></div>`
     });
   }
 
