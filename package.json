@@ -8,7 +8,8 @@
     "check:brand": "node scripts/check-brand.mjs",
     "ios:sync": "npm run build && npx cap sync ios",
     "ios:open": "npx cap open ios",
-    "ios:icons": "npx @capacitor/assets generate --ios --iconBackgroundColor '#0b2230' --splashBackgroundColor '#0b2230'"
+    "ios:icons": "npx @capacitor/assets generate --ios --iconBackgroundColor '#0b2230' --splashBackgroundColor '#0b2230'",
+    "bots:arena": "node scripts/bot-arena.js"
   },
   "dependencies": {
     "@capacitor-community/admob": "9.0.1",
