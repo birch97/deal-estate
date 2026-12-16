@@ -33,11 +33,10 @@
 	<array>
 		<string>arm64</string>
 	</array>
+	<!-- iPhone: portrait only. The title screen and profile panel don't fit a landscape phone screen. iPad keeps every orientation. -->
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>

@@ -1005,7 +1005,7 @@
     }
     else if (a === 'out') SOCIAL.signOut();
     else if (a === 'del') {
-      const v = await pick({ title: 'Delete your account?', sub: 'This permanently deletes your friend code, friends list and requests from our server. Your player name and avatar stay on this device, and you can still play.', buttons: [{ label: 'Delete account', cls: 'pri', value: 1 }] });
+      const v = await pick({ title: 'Delete your account?', sub: 'This permanently deletes your friend code, friends list and requests from our server. Your player name and avatar stay on this device, and you can still play. To also unlink Sign in with Apple, open iPhone Settings, tap your name, then Sign-In & Security, then Sign in with Apple.', buttons: [{ label: 'Delete account', cls: 'pri', value: 1 }] });
       if (v) SOCIAL.deleteAccount();
     }
   }
