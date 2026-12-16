@@ -93,8 +93,9 @@
     try { nr = await NET.room.join('de-' + c.toLowerCase()); } catch (e) { nr = null; }
     NET.nr = nr || NET.room; NET.peers = []; NET.joinedAt = Date.now(); NET.hostSeen = Date.now();
     NET.unsub.push(NET.nr.onPeers(onPeers, err => toast('Connection problem (' + (err && err.code) + ')', 'err')));
-    setPres({ pid: myPid, name: myName, hue: myHue, av: myAv, rc: c, act: [], st: null, chat: [] });
+    NET.fcSent = myFc(); setPres({ pid: myPid, name: myName, hue: myHue, av: myAv, rc: c, act: [], st: null, chat: [], fc: NET.fcSent });
   }
+  const myFc = () => (window.SOCIAL && SOCIAL.signedIn && SOCIAL.me && SOCIAL.me.code) || null;
   function setPres(p) { if (NET.nr) NET.nr.presence(p).catch(e => console.warn('presence', e)); }
   async function leaveNet() {
     NET.unsub.forEach(f => { try { f(); } catch (e) { } }); NET.unsub = [];
@@ -600,7 +601,8 @@
     const html = `<div class="sets-view"><div>${setsHTML(P, canMove)}</div>${canMove && P.s.some(s => s.k.some(id => D[id].t === 'w')) ? '<p class="note">Tap a wild card to move it to another color. Moving is free.</p>' : ''}
       <div><p class="sv-h">Bank · ${money(bankTotal(P))}</p><div class="sv-row">${P.b.length ? P.b.map(id => `<div class="sv-set" style="padding:4px"><button class="gc" tabindex="-1" style="width:54px;background-image:url(${ART.faceURL(id)})" aria-label="${esc(cardName(id))}"></button></div>`).join('') : '<p class="note">Empty.</p>'}</div></div></div>`;
     let moving = null;
-    const p = pick({ title: (mine ? 'Your table' : P.n + '’s table'), sub: P.h.length + ' cards in hand · ' + fullColors(P).length + ' of 3 sets complete', html, closeLabel: 'Close', onClick: b => { if (b.dataset.w) { moving = +b.dataset.w; closeSheet(null); } } });
+    const af = mine ? '' : addFriendBtn(P);
+    const p = pick({ title: (mine ? 'Your table' : P.n + '’s table'), sub: P.h.length + ' cards in hand · ' + fullColors(P).length + ' of 3 sets complete', html: (af ? '<div class="sv-af">' + af + '</div>' : '') + html, closeLabel: 'Close', onClick: b => { if (b.dataset.w) { moving = +b.dataset.w; closeSheet(null); } else if (b.dataset.addf) addFriendCode(b.dataset.addf, b); } });
     await p;
     if (moving != null) {
       const d = D[moving]; const cur = DE.setOf(P, moving).c;
@@ -618,6 +620,8 @@
     $('#qp').style.display = qpOn ? 'grid' : 'none';
     $('#lobby').style.display = !qpOn && mode !== 'menu' && (!S || S.ph === 'lobby') ? 'grid' : 'none';
     $('#hud').classList.toggle('on', !!inGame && mode !== 'menu');
+    document.body.classList.toggle('ingame', !!inGame && mode !== 'menu');
+    if (window.SOCIAL) { const st = mode === 'menu' ? 'menu' : qpOn || mode === 'qp' ? 'qp' : mode === 'local' || inGame ? 'game' : S && S.qp ? 'qp' : 'lobby'; SOCIAL.status(st, st === 'lobby' ? code : ''); }
     if (!S || S.ph !== 'over' || mode === 'menu') { $('#win').classList.remove('on'); winHidden = false; }
     if (window.ADS) ADS.screen(mode === 'menu' || mode === 'qp' ? 'menu' : inGame ? 'game' : 'lobby');
     if (mode === 'menu') { SCENE.layout(null, 0, {}); return; }
@@ -739,14 +743,14 @@
     const ns = window.__netStatus || {}, wait = Date.now() - NET.joinedAt;
     const tip = window.__inApp ? ' You\u2019re in ' + window.__inApp + '\u2019s built-in browser, which can block this. Tap \u2022\u2022\u2022 and choose Open in browser (Safari), then join again.' : '';
     if (wait < 7000) return 'Looking for the host\u2026';
-    if (ns.state !== 'ready') return 'Can\u2019t reach the online relay yet. Check your connection.' + tip;
+    if (ns.state !== 'ready') return 'Can\u2019t reach the ' + (window.__cloud ? 'game server' : 'online relay') + ' yet. Check your connection.' + tip;
     return 'No host in room ' + code + ' yet. The host needs the game open on screen: if they switched apps to send the invite, ask them to come back to it.' + tip;
   }
   function renderLobby() {
     $('#lCode').textContent = code || '';
     const host = mode === 'host';
     const list = S ? S.p : [];
-    $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? (host ? `<button class="lvb" data-lvp="${i}" aria-label="${esc(P.n)} is a ${DE.LV[DE.botLevel(P)]} bot. Tap to change">${DE.LV[DE.botLevel(P)]} bot</button>` : `<span class="tagx">${DE.LV[DE.botLevel(P)]} bot</span>`) : ''}${host && P.id !== myPid ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
+    $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? (host ? `<button class="lvb" data-lvp="${i}" aria-label="${esc(P.n)} is a ${DE.LV[DE.botLevel(P)]} bot. Tap to change">${DE.LV[DE.botLevel(P)]} bot</button>` : `<span class="tagx">${DE.LV[DE.botLevel(P)]} bot</span>`) : ''}${addFriendBtn(P)}${host && P.id !== myPid ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
     const me = seat();
     $('#lWait').textContent = !S ? noHostText()
       : host ? (list.length < 2 ? 'Waiting for friends to join. You can also add bots.' : 'Ready when you are.')
@@ -755,6 +759,8 @@
     const lp = $('#lAvPick'); lp.parentElement.style.display = myP0 ? '' : 'none';
     if (myP0) lp.innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="${myP0.av === i}" class="${S.p.some(p => p !== myP0 && p.av === i) ? 'taken' : ''}" title="${esc(d.name)}"><img alt="${esc(d.name)}" src="${avImg(i)}"></button>`).join('');
     $('#bAddBot').style.display = host ? '' : 'none'; $('#bStart').style.display = host ? '' : 'none';
+    $('#bInvFr').style.display = window.SOCIAL && SOCIAL.available && !(S && S.qp) ? '' : 'none';
+    $('#lShare').textContent = window.SOCIAL && SOCIAL.signedIn ? 'Invite friends in one tap, or text anyone the room code.' : 'Text friends the room code. They enter it under Join a room.';
     $('#bAddBot').disabled = list.length >= 5; $('#bStart').disabled = list.length < 2;
   }
 
@@ -762,10 +768,11 @@
   // Phones and tablets can hand a prefilled text to their Messages app; desktops copy the invite instead.
   function canText() { return (window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()) || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); }
   function genCode() { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 5; i++) s += a[Math.random() * a.length | 0]; return s; }
-  function saveName() { myName = ($('#iName').value || '').trim().slice(0, 14) || ('Player ' + rid(2).toUpperCase()); myName = cleanName(myName); if (myName === 'Player') myName = 'Player ' + rid(2).toUpperCase(); $('#iName').value = myName; ls.set('de-name', myName); ls.set('de-hue', myHue); }
+  function saveName() { myName = ($('#iName').value || '').trim().slice(0, 14) || ('Player ' + rid(2).toUpperCase()); myName = cleanName(myName); if (myName === 'Player') myName = 'Player ' + rid(2).toUpperCase(); $('#iName').value = myName; ls.set('de-name', myName); ls.set('de-hue', myHue); syncProf(); }
+  function syncProf() { if (window.SOCIAL && SOCIAL.signedIn) SOCIAL.profile({ name: myName, hue: myHue, av: myAv }); }
   function updateNetNote() {
     const ok = !!NET.room, n = $('#netNote');
-    n.textContent = ok ? (window.__standalone ? 'Online rooms ready. Host a game and send friends the invite link.' + (window.__inApp ? ' Tip: you\u2019re in ' + window.__inApp + '\u2019s built-in browser. For a steadier connection tap \u2022\u2022\u2022 and open this page in Safari or Chrome.' : '') : 'Online rooms ready. Friends join with your room code.') : NET.failed ? (window.__standalone ? 'Online play couldn\u2019t load. Check your connection and reload. ' : '') + 'Online play isn\u2019t available in this view. Open the invite in a browser, signed in to claude.ai with the email the game was shared to. Bots still work here.' : 'Connecting to the online lobby…';
+    n.textContent = ok ? (window.__cloud ? '' : window.__standalone ? 'Online rooms ready. Host a game and send friends the invite link.' + (window.__inApp ? ' Tip: you\u2019re in ' + window.__inApp + '\u2019s built-in browser. For a steadier connection tap \u2022\u2022\u2022 and open this page in Safari or Chrome.' : '') : 'Online rooms ready. Friends join with your room code.') : NET.failed ? (window.__standalone ? 'Online play couldn\u2019t load. Check your connection and reload. ' : '') + 'Online play isn\u2019t available in this view. Open the invite in a browser, signed in to claude.ai with the email the game was shared to. Bots still work here.' : 'Connecting to the online lobby…';
     $('#bCreate').disabled = !ok; $('#bJoin').disabled = !ok; $('#bQuick').disabled = !ok;
   }
   function setupMenu() {
@@ -777,9 +784,9 @@
     }
     const av = () => { const a = $('#mAv'); a.src = avImg(myAv); $('#bUserAv').src = avImg(myAv); $('#bUser').style.borderColor = hsl(myHue); a.style.borderColor = hsl(myHue); $('#avName').textContent = AV.LIST[myAv].name + ' \u00b7 ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv)); };
     $('#avPick').innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="false" title="${esc(d.name)}" aria-label="${esc(d.name)}"><img alt="" src="${avImg(i)}"></button>`).join('');
-    $('#avPick').onclick = e => { const b = e.target.closest('button'); if (!b) return; myAv = +b.dataset.av; ls.set('de-av', myAv); av(); SND.play('tap'); };
+    $('#avPick').onclick = e => { const b = e.target.closest('button'); if (!b) return; myAv = +b.dataset.av; ls.set('de-av', myAv); av(); syncProf(); SND.play('tap'); };
     $('#lAvPick').onclick = e => {
-      const b = e.target.closest('button'); if (!b || !S) return; myAv = +b.dataset.av; ls.set('de-av', myAv);
+      const b = e.target.closest('button'); if (!b || !S) return; myAv = +b.dataset.av; ls.set('de-av', myAv); syncProf();
       const P = S.p.find(p => p.id === myPid); if (!P) return;
       if (mode === 'host') { P.av = DE.freeAvatar(S, myAv, P); commit(); } else { setPres({ av: myAv }); }
     };
@@ -789,8 +796,20 @@
     const sw = $('#swatches'); sw.innerHTML = HUES.map(h => `<button aria-label="Color" aria-pressed="${h === myHue}" data-h="${h}" style="background:${hsl(h)}"></button>`).join('');
     sw.onclick = e => { const b = e.target.closest('button'); if (!b) return; myHue = +b.dataset.h; sw.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); av(); }; av();
     // Profile sheet: name, color and avatar live behind the round icon at the top left.
-    const prof = $('#prof'), setProf = on => { prof.hidden = !on; $('#bUser').setAttribute('aria-expanded', on); if (on) { av(); setTimeout(() => $('#profOk').focus(), 0); } else { saveName(); $('#bUser').focus(); } };
-    $('#bUser').onclick = () => { SND.play('tap'); setProf(true); };
+    const prof = $('#prof');
+    document.body.appendChild(prof); document.body.appendChild($('#toasts'));
+    setProf = (on, tab) => {
+      const was = !prof.hidden; prof.hidden = !on; $('#bUser').setAttribute('aria-expanded', on);
+      if (on) { av(); setTab(tab || (was ? profTab : 'me')); if (!was) setTimeout(() => $('#profOk').focus(), 0); }
+      else if (was) { saveName(); if (mode === 'menu') $('#bUser').focus(); }
+    };
+    const setTab = t => { profTab = t; const fr = t === 'fr'; $('#paneMe').hidden = fr; $('#paneFr').hidden = !fr; $('#tabMe').setAttribute('aria-pressed', !fr); $('#tabMe').setAttribute('aria-selected', !fr); $('#tabFr').setAttribute('aria-pressed', fr); $('#tabFr').setAttribute('aria-selected', fr); $('#profH').textContent = fr ? 'Friends' : 'Profile'; if (fr) renderFriends(); };
+    $('#tabMe').onclick = () => { SND.play('tap'); setTab('me'); };
+    $('#tabFr').onclick = () => { SND.play('tap'); saveName(); setTab('fr'); };
+    $('.ptabs').style.display = window.SOCIAL && SOCIAL.available ? '' : 'none';
+    $('#paneFr').onclick = onFriendsClick;
+    $('#paneFr').onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'frCode') { e.preventDefault(); onFriendsClick({ target: $('[data-fa=add]') }); } };
+    $('#bUser').onclick = () => { SND.play('tap'); setProf(true, 'me'); };
     $('#profX').onclick = $('#profOk').onclick = () => setProf(false);
     prof.onclick = e => { if (e.target === prof) setProf(false); };
     $('#iName').onkeydown = e => { if (e.key === 'Enter') setProf(false); };
@@ -814,13 +833,10 @@
       await joinNet(code); setPres({ st: null }); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
       commit();
     };
-    $('#bJoin').onclick = async () => {
+    $('#bJoin').onclick = () => {
       const c = ($('#iCode').value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (c.length < 4) { toast('Enter the room code your friend sent', 'err'); $('#iCode').focus(); return; }
-      if (!await agreeTerms()) return;
-      saveName(); code = c; mode = 'client'; S = null; lastLogN = 0;
-      await joinNet(code); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
-      render();
+      joinRoom(c);
     };
     $('#iCode').onkeydown = e => { if (e.key === 'Enter') $('#bJoin').click(); };
     $('#bBots').onclick = () => {
@@ -831,30 +847,19 @@
       lastLogN = 0; prevHand = new Set(); DE.start(S); commit();
     };
     $('#bAddBot').onclick = () => { if (mode !== 'host' || !S) return; const used = S.p.map(p => p.n); const nm = BOTS.find(n => !used.includes(n)) || 'Bot'; const hu = HUES.find(h => !S.p.some(p => p.hu === h)) || 0; DE.addPlayer(S, 'bot' + rid(5), nm, hu, 1, null, botLv); commit(); };
+    $('#bInvFr').onclick = () => { SND.play('tap'); inviteSheet(); };
     $('#lPlayers').onclick = e => {
+      const af = e.target.closest('[data-addf]'); if (af) { addFriendCode(af.dataset.addf, af); return; }
       const lb = e.target.closest('[data-lvp]');
       if (lb) { if (mode !== 'host' || !S || S.ph !== 'lobby') return; const P = S.p[+lb.dataset.lvp]; if (!P || !P.bot) return; P.lv = (DE.botLevel(P) + 1) % 3; botLv = P.lv; ls.set('de-lv', botLv); commit(); return; }
       const b = e.target.closest('[data-kick]'); if (!b || mode !== 'host') return; const P = S.p[+b.dataset.kick]; if (!P || P.id === myPid) return; if (!P.bot) kicked.add(P.id); S.p.splice(+b.dataset.kick, 1); commit(); };
     $('#bStart').onclick = () => { if (!isHost()) return; prevHand = new Set(); const e = DE.start(S); if (e) toast(e, 'err'); else commit(); };
-    $('#bCopy').onclick = async () => {
+    $('#bCopy').onclick = () => {
       // Text invite, like other apps' invite buttons: open Messages with a short note that carries the room code.
       // The iOS app shows the Messages sheet over the game, so the room stays live while the host sends it.
       const C = window.DE_CONFIG || {}, c = (code || '').toUpperCase();
-      const body = 'Join my Deal Estate game! Room code: ' + c + (C.appStoreUrl ? '\n' + C.appStoreUrl : '');
-      const cap = window.Capacitor, nat = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
-      const copy = () => { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(body).then(() => toast('Invite copied: room ' + c)).catch(() => toast('Room code: ' + c)); else toast('Room code: ' + c); };
-      const sms = () => { location.href = 'sms:' + (/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? '&' : '?') + 'body=' + encodeURIComponent(body); };
-      if (nat) {
-        let r = null;
-        try { const TI = cap.registerPlugin ? cap.registerPlugin('TextInvite') : cap.Plugins && cap.Plugins.TextInvite; if (TI) r = await TI.send({ body }); } catch (e) { r = null; }
-        if (r && r.status === 'sent') { toast('Invite sent'); return; }
-        if (r && (r.status === 'cancelled' || r.status === 'failed')) return;
-        if (!r) { sms(); return; } // older app build without the plugin: hand off to the Messages app
-        if (navigator.share) { try { await navigator.share({ text: body }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
-        copy(); return;
-      }
-      if (canText()) { sms(); return; }
-      copy(); };
+      shareText('Join my Deal Estate game! Room code: ' + c + (C.appStoreUrl ? '\n' + C.appStoreUrl : ''), 'Invite copied: room ' + c, 'Room code: ' + c);
+    };
     $('#bLeave').onclick = leave;
     $('#bQuitGame').onclick = async () => { const v = await pick({ title: 'Leave this game?', sub: mode === 'host' ? 'Another player will take over hosting.' : mode === 'local' ? 'This practice game will end.' : 'You can rejoin with the same room code from this tab.', buttons: [{ label: 'Leave', cls: 'pri', value: 1 }] }); if (v) leave(); };
     $('#bEnd').onclick = endTurn;
@@ -879,6 +884,185 @@
     setupChat();
     addEventListener('resize', () => { if (S && S.ph !== 'lobby' && mode !== 'menu') { const keep = prevHand; renderHand(); prevHand = keep; } });
   }
+  // ---------------- account, friends & invites ----------------
+  // Lives in the profile panel (avatar at the top left), Friends tab. Accounts are Sign in with Apple only.
+  let setProf = () => { }, profTab = 'me';
+  const sentInv = new Set();      // friends invited to the current room
+  const APPLE_LOGO = '<svg viewBox="0 0 17 20" aria-hidden="true"><path d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9C3.6 4.8 1.9 5.8 1 7.4c-1.9 3.3-.5 8.1 1.3 10.8.9 1.3 2 2.7 3.4 2.7 1.3-.1 1.9-.9 3.5-.9s2.1.9 3.5.8c1.4 0 2.4-1.3 3.2-2.6 1-1.5 1.4-2.9 1.4-3-.1 0-2.8-1-2.8-4.2zM11.6 3c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></svg>';
+  const fmtCode = c => c ? c.slice(0, 3) + ' ' + c.slice(3) : '';
+  const isNative = () => !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+  // Messages sheet in the app, the share sheet or Messages on phones, the clipboard elsewhere.
+  async function shareText(body, copied, fallback) {
+    const cap = window.Capacitor;
+    const copy = () => { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(body).then(() => toast(copied)).catch(() => toast(fallback)); else toast(fallback); };
+    const sms = () => { location.href = 'sms:' + (/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? '&' : '?') + 'body=' + encodeURIComponent(body); };
+    if (isNative()) {
+      let r = null;
+      try { const TI = cap.registerPlugin ? cap.registerPlugin('TextInvite') : cap.Plugins && cap.Plugins.TextInvite; if (TI) r = await TI.send({ body }); } catch (e) { r = null; }
+      if (r && r.status === 'sent') { toast('Sent'); return; }
+      if (r && (r.status === 'cancelled' || r.status === 'failed')) return;
+      if (!r) { sms(); return; } // older app build without the plugin: hand off to the Messages app
+      if (navigator.share) { try { await navigator.share({ text: body }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+      copy(); return;
+    }
+    if (canText()) { sms(); return; }
+    copy();
+  }
+  // Join a room by code from anywhere: the join box, a friend's invite, or a friend's lobby.
+  async function joinRoom(c, why) {
+    c = String(c || '').toUpperCase();
+    if (mode !== 'menu') {
+      if (code === c && (mode === 'host' || mode === 'client')) { setProf(false); return; }
+      const v = await pick({ title: 'Leave this ' + (S && S.ph !== 'lobby' ? 'game' : mode === 'qp' ? 'search' : 'room') + '?', sub: why || ('You’ll join room ' + c + '.'), buttons: [{ label: 'Leave and join', cls: 'pri', value: 1 }] });
+      if (!v) return; await leave();
+    }
+    if (!NET.room) { toast('Online play isn’t ready yet. Check your connection.', 'err'); return; }
+    if (!await agreeTerms()) return;
+    setProf(false);
+    saveName(); code = c; mode = 'client'; S = null; lastLogN = 0;
+    await joinNet(code); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
+    render();
+  }
+  const friendOf = aid => SOCIAL.state && SOCIAL.state.friends.find(f => f.aid === aid);
+  // "Add friend" next to a signed-in player in a lobby or at the table
+  function addFriendBtn(P) {
+    if (!window.SOCIAL || !SOCIAL.signedIn || !SOCIAL.state || P.bot || P.id === myPid) return '';
+    const pr = (NET.peers.find(x => x.presence && x.presence.pid === P.id) || {}).presence || {};
+    const fc = typeof pr.fc === 'string' && /^[A-Z0-9]{6}$/.test(pr.fc) ? pr.fc : '';
+    if (!fc || fc === SOCIAL.me.code) return '';
+    const st = SOCIAL.state;
+    if (st.friends.some(f => f.code === fc)) return '';
+    if (st.outReq.some(r => r.code === fc)) addFriendCode.sent.add(fc);
+    const asked = addFriendCode.sent.has(fc);
+    return `<button class="addf" data-addf="${fc}" ${asked ? 'disabled' : ''} aria-label="Add ${esc(P.n)} as a friend">${asked ? 'Requested' : '+ Friend'}</button>`;
+  }
+  function addFriendCode(fc, btn) {
+    if (!SOCIAL.signedIn) { setProf(true, 'fr'); return; }
+    SOCIAL.add(fc); addFriendCode.sent.add(fc); SND.play('tap');
+    if (btn) { btn.disabled = true; btn.textContent = 'Requested'; }
+  }
+  addFriendCode.sent = new Set();
+  function stText(f) {
+    if (!f.on) return 'Offline';
+    return f.st === 'lobby' ? 'In a room lobby' : f.st === 'game' ? 'Playing a game' : f.st === 'qp' ? 'Looking for a Quick Play game' : 'Online';
+  }
+  const inMyLobby = () => (mode === 'host' || mode === 'client') && S && S.ph === 'lobby' && !S.qp && code;
+  function friendRow(f) {
+    const myRoom = inMyLobby();
+    let act = '';
+    if (f.on && f.st === 'lobby' && f.room && f.room !== code) act = `<button class="gold" data-fa="join" data-room="${esc(f.room)}" data-n="${esc(f.name)}">Join</button>`;
+    else if (myRoom && f.on && f.room !== code) act = sentInv.has(f.aid + ':' + code) ? '<button class="ghost" disabled>Invited</button>' : `<button class="gold" data-fa="inv" data-aid="${esc(f.aid)}">Invite</button>`;
+    else if (myRoom && !f.on) act = sentInv.has(f.aid + ':' + code) ? '<button class="ghost" disabled>Invited</button>' : `<button class="ghost" data-fa="inv" data-aid="${esc(f.aid)}">Invite</button>`;
+    return `<li><span class="fr-av"><img alt="" src="${avImg(f.av)}" style="border-color:${hsl(f.hue)}"><i class="${f.on ? (f.st === 'game' || f.st === 'qp' ? 'busy' : 'on') : ''}"></i></span><span class="fr-nm"><b>${esc(f.name)}</b><small class="${f.on ? 'on' : ''}">${stText(f)}</small></span>${act}<button class="more" data-fa="more" data-aid="${esc(f.aid)}" aria-label="More for ${esc(f.name)}">&middot;&middot;&middot;</button></li>`;
+  }
+  function renderFriends() {
+    const el = $('#paneFr'); if (!el || el.hidden || !window.SOCIAL) return;
+    const keep = $('#frCode') ? $('#frCode').value : '';
+    if (!SOCIAL.signedIn) {
+      const btn = SOCIAL.busy ? '<button class="apple" disabled>Signing in…</button>'
+        : SOCIAL.canApple() ? `<button class="apple" data-fa="apple">${APPLE_LOGO}<span>Sign in with Apple</span></button>`
+          : SOCIAL.devAuth ? '<button class="apple" data-fa="dev">Sign in (test account)</button>'
+            : '<p class="fr-empty">Friends live in the Deal Estate app for iPhone. Sign in there with your Apple ID.</p>';
+      el.innerHTML = `<div class="fr-hero"><div class="fr-avs"><img alt="" src="${avImg(1)}"><img alt="" src="${avImg(myAv)}"><img alt="" src="${avImg(3)}"></div><h3>Play with friends</h3><p>Add friends with a code, see who’s online and invite them to your table in one tap.</p></div>${btn}<p class="fr-fine">Deal Estate only gets a private ID from Apple. We never see your email or real name. Friends see your player name, avatar and when you’re online.</p>`;
+      return;
+    }
+    const st = SOCIAL.state || { me: SOCIAL.me, friends: [], inReq: [], outReq: [] };
+    const fr = st.friends.slice().sort((a, b) => (b.on - a.on) || a.name.localeCompare(b.name));
+    const online = fr.filter(f => f.on).length;
+    let h = `<div class="fr-card"><div class="fr-code"><div><small>Your friend code</small><b>${fmtCode(st.me.code)}</b></div><button class="ghost" data-fa="share">Share</button></div>
+      <div class="fr-add"><input id="frCode" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Friend’s code" aria-label="Friend’s code" value="${esc(keep)}"><button class="gold" data-fa="add">Add</button></div></div>`;
+    if (st.inReq.length) h += `<p class="fr-h">Friend requests</p><ul class="fr-list">${st.inReq.map(r => `<li class="req"><span class="fr-av"><img alt="" src="${avImg(r.av)}" style="border-color:${hsl(r.hue)}"></span><span class="fr-nm"><b>${esc(r.name)}</b><small>Wants to be friends</small></span><button class="gold" data-fa="accept" data-aid="${esc(r.aid)}">Accept</button><button class="x" data-fa="decline" data-aid="${esc(r.aid)}" aria-label="Decline ${esc(r.name)}">&times;</button></li>`).join('')}</ul>`;
+    h += `<p class="fr-h">Friends${fr.length ? `<span>${online} online</span>` : ''}</p>`;
+    h += fr.length ? `<ul class="fr-list">${fr.map(friendRow).join('')}</ul>` : '<p class="fr-empty">No friends yet. Share your code, or tap + Friend next to a player in a room.</p>';
+    if (st.outReq.length) h += `<p class="fr-h">Requests you sent</p><ul class="fr-list">${st.outReq.map(r => `<li><span class="fr-av"><img alt="" src="${avImg(r.av)}" style="border-color:${hsl(r.hue)}"></span><span class="fr-nm"><b>${esc(r.name)}</b><small>Waiting for them to accept</small></span><button class="ghost" data-fa="cancel" data-aid="${esc(r.aid)}">Cancel</button></li>`).join('')}</ul>`;
+    h += `<div class="fr-foot"><span>Signed in with Apple</span><button data-fa="out">Sign out</button><button class="del" data-fa="del">Delete account</button></div>`;
+    if (SOCIAL.conn !== 'on') h += '<p class="fr-conn">Reconnecting…</p>';
+    const foc = document.activeElement && document.activeElement.id === 'frCode';
+    el.innerHTML = h;
+    if (foc) { const i = $('#frCode'); i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { } }
+  }
+  async function onFriendsClick(e) {
+    const b = e.target && e.target.closest && e.target.closest('[data-fa]'); if (!b || b.disabled) return;
+    const a = b.dataset.fa, aid = b.dataset.aid; SND.play('tap');
+    if (a === 'apple') { saveName(); SOCIAL.signInApple({ name: myName, hue: myHue, av: myAv }); }
+    else if (a === 'dev') { saveName(); SOCIAL.signInDev(myName + '-' + myPid, { name: myName, hue: myHue, av: myAv }); }
+    else if (a === 'add') { const i = $('#frCode'); const c = (i.value || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length !== 6) { toast('Friend codes have 6 letters and numbers', 'err'); i.focus(); return; } SOCIAL.add(c); i.value = ''; }
+    else if (a === 'share') { const c = SOCIAL.me.code; shareText('Add me as a friend in Deal Estate! My friend code is ' + c + ((window.DE_CONFIG || {}).appStoreUrl ? '\n' + DE_CONFIG.appStoreUrl : ''), 'Friend code copied', 'Your friend code: ' + c); }
+    else if (a === 'accept') SOCIAL.accept(aid);
+    else if (a === 'decline') SOCIAL.decline(aid);
+    else if (a === 'cancel') SOCIAL.cancel(aid);
+    else if (a === 'join') joinRoom(b.dataset.room, 'You’ll join ' + b.dataset.n + '’s room.');
+    else if (a === 'inv') { if (inMyLobby()) { SOCIAL.invite(aid, code); sentInv.add(aid + ':' + code); renderFriends(); } }
+    else if (a === 'more') {
+      const f = friendOf(aid); if (!f) return;
+      const v = await pick({ title: f.name, sub: stText(f), buttons: [{ label: 'Remove friend', cls: 'pri', value: 'rm' }] });
+      if (v === 'rm') { SOCIAL.remove(aid); toast(f.name + ' was removed from your friends'); }
+    }
+    else if (a === 'out') SOCIAL.signOut();
+    else if (a === 'del') {
+      const v = await pick({ title: 'Delete your account?', sub: 'This permanently deletes your friend code, friends list and requests from our server. Your player name and avatar stay on this device, and you can still play.', buttons: [{ label: 'Delete account', cls: 'pri', value: 1 }] });
+      if (v) SOCIAL.deleteAccount();
+    }
+  }
+  // Lobby: "Invite friends" lists friends, online first, each with one tap to invite.
+  function inviteSheet() {
+    if (!SOCIAL.signedIn) { setProf(true, 'fr'); return; }
+    const draw = () => {
+      const fr = ((SOCIAL.state && SOCIAL.state.friends) || []).slice().sort((a, b) => (b.on - a.on) || a.name.localeCompare(b.name));
+      return '<div class="sheet-fr">' + (fr.length ? '<ul class="fr-list">' + fr.map(f => `<li><span class="fr-av"><img alt="" src="${avImg(f.av)}" style="border-color:${hsl(f.hue)}"><i class="${f.on ? (f.st === 'game' || f.st === 'qp' ? 'busy' : 'on') : ''}"></i></span><span class="fr-nm"><b>${esc(f.name)}</b><small class="${f.on ? 'on' : ''}">${f.room === code ? 'In this room' : stText(f)}</small></span>${f.room === code ? '' : sentInv.has(f.aid + ':' + code) ? '<button class="ghost" disabled>Invited</button>' : `<button class="${f.on ? 'gold' : 'ghost'}" data-inv="${esc(f.aid)}">Invite</button>`}</li>`).join('') + '</ul>' : '<p class="fr-empty">No friends yet. Open your profile’s Friends tab to add some with a friend code.</p>') + '</div>';
+    };
+    pick({ title: 'Invite friends', sub: 'Room ' + code + '. Friends who are online get it right away.', html: draw(), closeLabel: 'Done', kind: 'friends', onClick: b => {
+      if (b.dataset.inv && inMyLobby()) { SOCIAL.invite(b.dataset.inv, code); sentInv.add(b.dataset.inv + ':' + code); b.disabled = true; b.className = 'ghost'; b.textContent = 'Invited'; }
+    } });
+  }
+  // A friend's invite: a card drops in at the top of the screen, wherever you are.
+  const invShown = new Map();
+  function showInvite(m) {
+    const f = m.from || {}; if (!f.aid || !/^[A-Z0-9]{4,6}$/.test(m.room || '')) return;
+    if (code === m.room && mode !== 'menu') { SOCIAL.seen(f.aid); return; }
+    const old = invShown.get(f.aid); if (old) old.remove();
+    const el = document.createElement('div'); el.className = 'inv'; el.setAttribute('role', 'alert');
+    el.innerHTML = `<img alt="" src="${avImg(f.av)}" style="border-color:${hsl(f.hue)}"><div><b>${esc(cleanName(f.name))} invited you</b><small>Room ${esc(m.room)}</small></div><button class="gold" data-j>Join</button><button class="x" data-x aria-label="Dismiss">&times;</button>`;
+    const close = () => { invShown.delete(f.aid); el.classList.add('out'); setTimeout(() => el.remove(), 260); };
+    el.onclick = e => {
+      if (e.target.closest('[data-j]')) { SND.play('tap'); SOCIAL.seen(f.aid); close(); joinRoom(m.room, 'You’ll join ' + cleanName(f.name) + '’s room.'); }
+      else if (e.target.closest('[data-x]')) { SOCIAL.seen(f.aid); close(); }
+    };
+    $('#invites').appendChild(el); invShown.set(f.aid, el);
+    setTimeout(() => { if (invShown.get(f.aid) === el) close(); }, 60000);
+    SND.play('chat');
+  }
+  function socialBadge() {
+    const n = window.SOCIAL ? SOCIAL.pendingCount() : 0;
+    const t = n > 9 ? '9+' : String(n);
+    $('#userBadge').hidden = !n; $('#userBadge').textContent = t;
+    $('#frBadge').hidden = !n; $('#frBadge').textContent = t;
+    $('#bUser').setAttribute('aria-label', 'Profile and friends' + (n ? ', ' + n + ' friend request' + (n > 1 ? 's' : '') : ''));
+  }
+  function setupSocial() {
+    if (!window.SOCIAL || !SOCIAL.available) return;
+    SOCIAL.on('change', () => {
+      socialBadge(); renderFriends();
+      if (sheetKind === 'friends' && sheetRes) inviteSheet();
+      if (NET.nr) { const fc = myFc(); if (fc !== NET.fcSent) { NET.fcSent = fc; setPres({ fc }); } }
+      if (S && mode !== 'menu' && (!S || S.ph === 'lobby')) renderLobby();
+    });
+    SOCIAL.on('adopt', me => {
+      // signing back in on a new device brings your player back
+      myName = cleanName(me.name); myHue = me.hue | 0; myAv = me.av | 0;
+      ls.set('de-name', myName); ls.set('de-hue', myHue); ls.set('de-av', myAv);
+      $('#iName').value = myName; $('#swatches').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', +x.dataset.h === myHue));
+      $('#mAv').src = avImg(myAv); $('#bUserAv').src = avImg(myAv); $('#bUser').style.borderColor = hsl(myHue); $('#mAv').style.borderColor = hsl(myHue);
+      $('#avName').textContent = AV.LIST[myAv].name + ' · ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv));
+    });
+    SOCIAL.on('auth', a => { if (a.first) toast('Signed in. Share your friend code to add friends'); });
+    SOCIAL.on('invite', showInvite);
+    SOCIAL.on('note', m => { toast(m.msg); if (m.kind === 'req') SND.play('chat'); });
+    SOCIAL.on('err', msg => toast(msg, 'err'));
+    SOCIAL.start({ name: myName, hue: myHue, av: myAv });
+    socialBadge();
+  }
+
   // ---------------- quick play ----------------
   function startQuickPlay(note) {
     if (!NET.room) { toast('Online play isn\u2019t ready yet. Check your connection.', 'err'); return; }
@@ -1000,6 +1184,6 @@
       document.body.style.background = 'radial-gradient(circle at 50% 40%,#1f7a52,#0b2230)';
     }
     $('#loading').remove();
-    setupMenu(); render(); updateNetNote(); initRoom();
+    setupMenu(); render(); updateNetNote(); initRoom(); setupSocial();
   })();
 })();

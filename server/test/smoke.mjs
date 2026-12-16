@@ -1,0 +1,119 @@
+// Smoke test for the online backend: node test/smoke.mjs <base url> [--dev]
+// Checks health, a two-player room relay with reconnect, Quick Play matchmaking, and the social socket.
+// --dev also runs accounts, friends and invites with test sign-ins (needs DEV_AUTH=1, local only).
+const base = (process.argv[2] || 'http://127.0.0.1:8787').replace(/\/$/, '');
+const dev = process.argv.includes('--dev');
+const wsBase = base.replace(/^http/, 'ws');
+let fails = 0;
+const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function sock(path) {
+  const ws = new WebSocket(wsBase + path); const inbox = []; const waiters = [];
+  ws.addEventListener('message', e => { let m; try { m = JSON.parse(e.data); } catch (x) { m = e.data; } inbox.push(m); waiters.slice().forEach(w => w()); });
+  const open = new Promise((res, rej) => { ws.addEventListener('open', res); ws.addEventListener('error', rej); });
+  return {
+    ws, inbox, open,
+    send: o => ws.send(typeof o === 'string' ? o : JSON.stringify(o)),
+    wait(pred, ms = 6000) {
+      return new Promise(res => {
+        const t0 = Date.now(); let w;
+        const check = () => { const i = inbox.findIndex(pred); if (i >= 0) { const m = inbox.splice(i, 1)[0]; waiters.splice(waiters.indexOf(w), 1); clearTimeout(to); res(m); } };
+        w = check; waiters.push(w); const to = setTimeout(() => { waiters.splice(waiters.indexOf(w), 1); res(null); }, ms); check();
+      });
+    },
+    close: () => ws.close(),
+  };
+}
+const hex = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+const h = await fetch(base + '/health').then(r => r.json()).catch(e => ({ e: String(e) }));
+ok(h.ok === true, 'health ' + JSON.stringify(h));
+
+// room relay
+{
+  const room = hex();
+  const a = sock('/room/' + room + '?i=aaaa1'); await a.open;
+  ok(!!(await a.wait(m => m.t === 'hi')), 'room: first player gets hi');
+  a.send({ t: 'p', d: 'cipher-a' });
+  await sleep(150);
+  const b = sock('/room/' + room + '?i=bbbb2'); await b.open;
+  const hi = await b.wait(m => m.t === 'hi');
+  ok(hi && hi.peers.some(p => p.i === 'aaaa1' && p.d === 'cipher-a'), 'room: second player sees the first one\'s presence');
+  b.send({ t: 'p', d: 'cipher-b' });
+  ok(!!(await a.wait(m => m.t === 'p' && m.i === 'bbbb2' && m.d === 'cipher-b')), 'room: presence relayed');
+  a.send('ping'); ok((await a.wait(m => m === 'pong')) === 'pong', 'room: ping/pong');
+  // b reconnects with the same id: a must not see a bye
+  const b2 = sock('/room/' + room + '?i=bbbb2'); await b2.open; await b2.wait(m => m.t === 'hi');
+  b2.send({ t: 'p', d: 'cipher-b2' });
+  ok(!!(await a.wait(m => m.t === 'p' && m.d === 'cipher-b2')), 'room: reconnect keeps the seat');
+  await sleep(300);
+  ok(!a.inbox.some(m => m.t === 'bye'), 'room: no bye on reconnect');
+  b2.close();
+  ok(!!(await a.wait(m => m.t === 'bye' && m.i === 'bbbb2')), 'room: bye when a player leaves');
+  a.close(); b.close();
+}
+
+// matchmaking
+{
+  const x = sock('/match'), y = sock('/match'); await x.open; await y.open;
+  x.send({ t: 'search', pid: 'smokex' + Date.now() % 1000, name: 'X', hue: 4, av: 1 });
+  ok(!!(await x.wait(m => m.t === 'state' && m.phase === 'search')), 'match: lone player searches');
+  y.send({ t: 'search', pid: 'smokey' + Date.now() % 1000, name: 'Y', hue: 40, av: 2 });
+  const cx = await x.wait(m => m.t === 'state' && m.phase === 'count');
+  ok(cx && cx.players.length === 2 && cx.endsInMs > 4000, 'match: countdown starts with two players');
+  const mx = await x.wait(m => m.t === 'match', 17000), my = await y.wait(m => m.t === 'match', 2000);
+  ok(mx && my && mx.code === my.code && mx.host !== my.host, 'match: both sent to the same room, one host');
+}
+
+// social
+{
+  const s = sock('/social'); await s.open;
+  s.send({ t: 'auth', tok: 'nope' });
+  ok(!!(await s.wait(m => m.t === 'authfail')), 'social: bad session refused');
+  s.send({ t: 'apple', idt: 'a.b.c' });
+  ok(!!(await s.wait(m => m.t === 'authfail')), 'social: forged Apple token refused');
+  s.send({ t: 'dev', sub: 'x' });
+  const d = await s.wait(m => m.t === 'authfail' || m.t === 'authed');
+  ok(dev ? d && d.t === 'authed' : d && d.t === 'authfail', dev ? 'social: dev sign-in on (local)' : 'social: dev sign-in is off');
+  s.close();
+}
+
+if (dev) {
+  const tag = Date.now().toString(36);
+  const A = sock('/social'), B = sock('/social'); await A.open; await B.open;
+  A.send({ t: 'dev', sub: 'alice' + tag, prof: { name: 'Alice', hue: 4, av: 1 } });
+  B.send({ t: 'dev', sub: 'bob' + tag, prof: { name: 'Bob', hue: 200, av: 2 } });
+  const aa = await A.wait(m => m.t === 'authed'), bb = await B.wait(m => m.t === 'authed');
+  ok(aa && aa.tok && aa.me.code.length === 6, 'acct: account created with friend code ' + (aa && aa.me.code));
+  A.send({ t: 'add', code: bb.me.code });
+  ok(!!(await B.wait(m => m.t === 'state' && m.inReq.some(r => r.name === 'Alice'))), 'friends: request arrives');
+  B.send({ t: 'accept', aid: aa.me.aid });
+  const st = await A.wait(m => m.t === 'state' && m.friends.some(f => f.name === 'Bob' && f.on));
+  ok(!!st, 'friends: accepted and online');
+  B.send({ t: 'status', st: 'lobby', room: 'ABCDE' });
+  ok(!!(await A.wait(m => m.t === 'state' && m.friends.some(f => f.st === 'lobby' && f.room === 'ABCDE'))), 'friends: lobby status visible');
+  A.send({ t: 'invite', aid: bb.me.aid, room: 'QWERT' });
+  const inv = await B.wait(m => m.t === 'invite');
+  ok(inv && inv.room === 'QWERT' && inv.from.name === 'Alice', 'invite: delivered live');
+  // session resume
+  const A2 = sock('/social'); await A2.open; A2.send({ t: 'auth', tok: aa.tok });
+  ok(!!(await A2.wait(m => m.t === 'authed' && m.me.aid === aa.me.aid)), 'acct: session resumes');
+  A2.send({ t: 'prof', name: 'Alicia', hue: 10, av: 3 });
+  ok(!!(await B.wait(m => m.t === 'state' && m.friends.some(f => f.name === 'Alicia'))), 'acct: profile change reaches friends');
+  B.close(); await sleep(300);
+  ok(!!(await A.wait(m => m.t === 'state' && m.friends.some(f => f.name === 'Bob' && !f.on))), 'friends: offline after close');
+  // offline invite is kept
+  A.send({ t: 'invite', aid: bb.me.aid, room: 'ZXCVB' });
+  await A.wait(m => m.t === 'note');
+  const B2 = sock('/social'); await B2.open; B2.send({ t: 'auth', tok: bb.tok });
+  ok(!!(await B2.wait(m => m.t === 'invite' && m.room === 'ZXCVB')), 'invite: held for an offline friend');
+  A.send({ t: 'delete' });
+  ok(!!(await A.wait(m => m.t === 'deleted')), 'acct: deleted');
+  ok(!!(await B2.wait(m => m.t === 'state' && m.friends.length === 0)), 'acct: gone from friends list');
+  const A3 = sock('/social'); await A3.open; A3.send({ t: 'auth', tok: aa.tok });
+  ok(!!(await A3.wait(m => m.t === 'authfail')), 'acct: old session dead after delete');
+  [A, A2, A3, B2].forEach(s => s.close());
+}
+
+console.log(fails ? fails + ' check(s) failed' : 'all checks passed');
+process.exit(fails ? 1 : 0);

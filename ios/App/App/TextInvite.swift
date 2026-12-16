@@ -6,6 +6,7 @@ import MessageUI
 class GameBridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         bridge?.registerPluginInstance(TextInvitePlugin())
+        bridge?.registerPluginInstance(AppleSignInPlugin())
     }
 }
 
