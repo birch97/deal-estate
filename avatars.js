@@ -1,5 +1,4 @@
-/* Deal Estate — five eccentric 3D avatars built from primitives.
-   Each avatar exposes a "faceSlot" mesh: a later face scan can set its material map. */
+/* Deal Estate — five eccentric 3D avatars built from primitives. */
 (function () {
   'use strict';
   const T = window.THREE;
@@ -13,10 +12,6 @@
     g.add(sph(r, M('#ffffff', { roughness: .2 })));
     const p = sph(r * .48, M(iris || '#111111', { roughness: .1 }), 0, 0, r * .62); g.add(p);
     g.userData.pupil = p; return g;
-  }
-  function faceSlot(w, h, x, y, z) {
-    const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
-    m.position.set(x, y, z); m.name = 'faceSlot'; return m;
   }
 
   const LIST = [
@@ -36,7 +31,6 @@
         });
         const mouth = mesh(new T.TorusGeometry(.28, .05, 8, 20, Math.PI), M('#1a3d12'), 0, 2.0, .7); mouth.rotation.z = Math.PI; g.add(mouth);
         [-1, 1].forEach(sd => { const a = tube([[sd * .5, 1.3, 0], [sd * .95, 1.1, .3], [sd * 1.05, .7, .6]], .07, skin); g.add(a); g.add(sph(.13, skin, sd * 1.05, .68, .62)); });
-        g.add(faceSlot(.8, .7, 0, 2.2, .79));
         return { g, anim(t) { stalks.forEach((s, i) => { s.rotation.z = Math.sin(t * 1.6 + i * 2) * .25; s.rotation.x = Math.cos(t * 1.3 + i) * .15; s.userData.e.userData.pupil.position.x = Math.sin(t * .9 + i) * .05; }); head.rotation.y = Math.sin(t * .5) * .2; } };
       },
     },
@@ -57,7 +51,6 @@
         for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2; g.add(sph(.06, M('#fffaf0', { roughness: .15 }), Math.cos(a) * .3, 1.62 + Math.sin(a * 2) * .02, Math.sin(a) * .3 + .1, 12)); }
         const crest = new T.Group(); crest.position.set(0, .3, -.05); head.add(crest);
         [-.25, 0, .25].forEach((r, i) => { const f = mesh(new T.ConeGeometry(.05, .45, 8), M(['#ffd23f', '#3fe0ff', '#ffd23f'][i]), 0, .2, 0); f.rotation.z = r; crest.add(f); });
-        head.add(faceSlot(.5, .5, 0, 0, .34));
         return { g, anim(t) { head.position.y = 2.85 + Math.sin(t * 2.2) * .06; head.rotation.y = Math.sin(t * .8) * .35; head.rotation.z = Math.sin(t * 1.1) * .1; crest.rotation.z = Math.sin(t * 3) * .15; } };
       },
     },
@@ -78,7 +71,6 @@
           const segs = []; for (let k = 0; k < 7; k++) { const s = sph(.2 - k * .022, skin, 0, 0, 0, 14); a.add(s); segs.push(s); }
           a.userData.segs = segs; a.userData.ph = i; g.add(a); arms.push(a);
         }
-        g.add(faceSlot(1, .8, 0, 2.0, .96));
         return { g, anim(t) {
           arms.forEach(a => a.userData.segs.forEach((s, k) => { const w = Math.sin(t * 2 + a.userData.ph + k * .6) * .12 * k; s.position.set(w, -k * .2 + Math.sin(k * .5) * .1, k * .14); }));
           const blink = (t % 4) < .15 ? 1 : 0; lids.forEach(l => { l.scale.y = blink ? 1 : .45; l.position.y = blink ? 1.86 : 1.98; });
@@ -101,7 +93,7 @@
         const tex = new T.CanvasTexture(cv); tex.colorSpace = T.SRGBColorSpace;
         const drawFace = (blink, smile) => { cx.fillStyle = '#062a30'; cx.fillRect(0, 0, 128, 96); cx.fillStyle = '#5ae6ff'; if (blink) { cx.fillRect(30, 38, 20, 5); cx.fillRect(78, 38, 20, 5); } else { cx.fillRect(32, 26, 16, 22); cx.fillRect(80, 26, 16, 22); } cx.fillRect(40, 64, 48, 6); if (smile) { cx.fillRect(34, 58, 8, 8); cx.fillRect(86, 58, 8, 8); } for (let y = 0; y < 96; y += 4) { cx.fillStyle = 'rgba(0,0,0,.18)'; cx.fillRect(0, y, 128, 2); } tex.needsUpdate = true; };
         drawFace(false, true);
-        const screen = new T.Mesh(new T.PlaneGeometry(.95, .72), new T.MeshBasicMaterial({ map: tex })); screen.position.z = .46; screen.name = 'faceSlot'; head.add(screen);
+        const screen = new T.Mesh(new T.PlaneGeometry(.95, .72), new T.MeshBasicMaterial({ map: tex })); screen.position.z = .46; head.add(screen);
         const ant = mesh(new T.CylinderGeometry(.02, .02, .5, 6), dark, 0, .75, 0); head.add(ant);
         const bulb = sph(.09, M('#ff3b3b', { emissive: '#ff3b3b', emissiveIntensity: 1.5 }), 0, 1.02, 0, 12); head.add(bulb);
         [-1, 1].forEach(sd => { const e = mesh(new T.CylinderGeometry(.16, .16, .12, 16), dark, sd * .68, 0, 0); e.rotation.z = Math.PI / 2; head.add(e); });
@@ -131,7 +123,6 @@
         const le = eye(.11, -.18, .1, .38, '#2fbf4f'), re = eye(.11, .18, .1, .38, '#2fbf4f'); head.add(le, re);
         [-1, 1].forEach(sd => [-.05, .05].forEach(dy => { const w = mesh(new T.CylinderGeometry(.006, .006, .5, 4), M('#ffffff'), sd * .28, -.12 + dy, .45); w.rotation.z = Math.PI / 2 + sd * dy * 3; head.add(w); }));
         const bowl = sph(.82, new T.MeshPhysicalMaterial({ color: '#cfefff', transparent: true, opacity: .22, roughness: .05, metalness: .1, clearcoat: 1, depthWrite: false }), 0, 2.35, 0, 32); bowl.castShadow = false; g.add(bowl);
-        head.add(faceSlot(.6, .55, 0, 0, .51));
         return { g, anim(t) { head.rotation.y = Math.sin(t * .7) * .3; head.rotation.z = Math.sin(t * 1.3) * .08; flames.forEach((f, i) => { f.scale.y = .8 + Math.sin(t * 20 + i) * .25; }); } };
       },
     },
@@ -156,7 +147,6 @@
         a.g.position.y = y; a.g.rotation.z = rz; a.g.rotation.y = ry;
       },
       react(k, t) { react = { k, t0: t, d: k === 'cheer' ? 1.6 : 1.1 }; },
-      setFace(texture) { a.g.traverse(o => { if (o.name === 'faceSlot') { o.material = new T.MeshBasicMaterial({ map: texture }); } }); },
       dispose() { root.traverse(o => { if (o.geometry) o.geometry.dispose(); }); },
     };
   }
@@ -169,7 +159,6 @@
       const R = window.SCENE && SCENE.renderer && SCENE.renderer(); if (!R) return thumbs;
       const SZ = 192, rt = new T.WebGLRenderTarget(SZ, SZ); rt.texture.colorSpace = T.SRGBColorSpace; const px = new Uint8Array(SZ * SZ * 4);
       const cv = document.createElement('canvas'); cv.width = cv.height = SZ; const cx = cv.getContext('2d'); const img = cx.createImageData(SZ, SZ);
-      const prevBg = null;
       LIST.forEach((_, i) => {
         const sc = new T.Scene(); sc.add(new T.HemisphereLight('#ffffff', '#443322', 1.4));
         const dl = new T.DirectionalLight('#fff1d6', 2); dl.position.set(2, 4, 5); sc.add(dl);
