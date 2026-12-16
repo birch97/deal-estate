@@ -154,7 +154,7 @@ label.l{font-weight:800;font-size:14px;color:var(--muted);display:block;margin-b
 /* --- title screen --- */
 #menu{display:block;padding:0 0 calc(var(--ad-h) + 16px);background:none;overflow:auto}
 #lobby,#qp{padding-bottom:calc(28px + var(--ad-h))}
-.m-wrap{padding-top:max(clamp(20px,5vw,72px),env(safe-area-inset-top))!important}
+.m-wrap{padding-top:max(clamp(72px,6vw,80px),calc(env(safe-area-inset-top) + 68px))!important}
 .m-legal{order:7;margin:4px 0 0;font-size:13px;opacity:.75;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 .m-legal a,.m-legal button{color:#fff;text-decoration:underline;background:none;border:0;padding:0;min-height:32px;font:inherit;font-weight:700;box-shadow:none}
 .m-vig{position:fixed;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(4,12,18,.92) 0%,rgba(4,12,18,.7) 38%,rgba(4,12,18,.1) 70%,rgba(4,12,18,.45) 100%),linear-gradient(0deg,rgba(4,12,18,.85),transparent 30%)}
@@ -173,18 +173,34 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
 .mb.hero small{color:#ffe3c4}
 .mb.hero:hover:not(:disabled){background:linear-gradient(135deg,#e5484d,#9c2232)}
 .mb.slim{min-height:52px}.mb.slim b{font-size:19px;opacity:.85}
-.mjoin .mrow{display:flex;gap:8px;margin-top:6px}
-.mjoin input{background:rgba(255,250,240,.95);border:0;min-height:46px;font-family:var(--fd);font-size:22px;letter-spacing:.18em;text-transform:uppercase;flex:1}
-.mjoin button{background:var(--gold);color:var(--ink);box-shadow:0 4px 0 #b98d2a}
-.mbots .mrow{display:flex;gap:8px;margin-top:6px;align-items:center}
-#botCount{display:flex;gap:6px;flex:1}
-.mplay{background:var(--gold);color:var(--ink);box-shadow:0 4px 0 #b98d2a;min-width:96px;font-size:17px}
-#botCount button{flex:1;max-width:56px;height:44px;min-height:44px;padding:0;border-radius:12px;background:rgba(255,250,240,.12);color:#fff;box-shadow:none;border:1px solid rgba(255,250,240,.2)}
-#botCount button[aria-pressed=true]{background:var(--gold);color:var(--ink);border-color:var(--gold)}
-.lvseg{display:flex;gap:6px;margin-top:8px}
-.lvseg button{flex:1;height:38px;min-height:38px;padding:0 6px;border-radius:12px;background:rgba(255,250,240,.12);color:#fff;box-shadow:none;border:1px solid rgba(255,250,240,.2);font-size:15px}
-.lvseg button[aria-pressed=true]{background:var(--gold);color:var(--ink);border-color:var(--gold)}
-.mbots .lvhint{display:block;margin-top:6px;min-height:1.2em}
+.mjoin .mrow{display:flex;gap:8px;align-items:center}
+.mjoin b{flex:none;white-space:nowrap}
+.mjoin input{background:rgba(255,250,240,.95);border:0;min-height:44px;font-family:var(--fd);font-size:20px;letter-spacing:.14em;text-transform:uppercase;flex:1;min-width:0;padding:0 10px;text-align:center}
+.mjoin input::placeholder{letter-spacing:.04em}
+.mjoin button{flex:none;background:var(--gold);color:var(--ink);box-shadow:0 4px 0 #b98d2a;padding:0 16px}
+.mbots{cursor:pointer;gap:8px}
+.mbots .mtop{display:flex;align-items:center;gap:10px}
+.mbots .mtop b{flex:1}
+.mgo{flex:none;background:var(--gold);color:var(--ink);border-radius:12px;padding:6px 12px;font-weight:800;font-size:15px;box-shadow:0 3px 0 #b98d2a}
+.mopts{display:flex;gap:10px 14px;flex-wrap:wrap;cursor:default}
+.mopt{display:flex;align-items:center;gap:8px;flex:1 1 auto}
+.mopt>span{font-size:13px;font-weight:800;color:rgba(242,230,204,.72)}
+.seg{display:flex;gap:4px;flex:1}
+.seg button{flex:1;height:36px;min-height:36px;min-width:34px;padding:0 8px;border-radius:10px;background:rgba(255,250,240,.12);color:#fff;box-shadow:none;border:1px solid rgba(255,250,240,.2);font-size:15px}
+.seg button[aria-pressed=true]{background:var(--gold);color:var(--ink);border-color:var(--gold)}
+.mbots:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.m-user{position:absolute;z-index:3;top:calc(var(--sat,0px) + 12px);left:calc(var(--sal,0px) + 12px);width:48px;height:48px;min-height:48px;padding:0;border-radius:50%;overflow:hidden;background:radial-gradient(circle at 50% 35%,#2a4a5a,#0b1a22);border:2px solid var(--gold);box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.m-user img{width:100%;height:100%;object-fit:cover;display:block}
+.m-user:hover{transform:scale(1.06)}
+@media (max-width:420px){.mjoin{padding:10px 12px 10px 18px}.mjoin .mrow{gap:6px}.mb.mjoin b{font-size:19px}.mjoin input{font-size:18px;letter-spacing:.08em;padding:0 6px}.mjoin button{padding:0 12px}.seg button{padding:0 4px;font-size:14px}.mbots{padding-right:14px}}
+@media (max-width:820px) and (max-height:720px){#menu .m-fan{width:min(200px,56%)}}
+.m-profbg{position:fixed;inset:0;z-index:20;display:grid;place-items:start center;padding:calc(var(--sat,0px) + 70px) 12px calc(var(--sab,0px) + 12px);background:rgba(4,12,18,.55);overflow:auto}
+.m-profbg[hidden]{display:none}
+.m-profp{display:grid;gap:12px;width:min(460px,100%);padding:16px 18px 18px;animation:mIn .18s ease both;transform-origin:top left}
+.m-profp header{display:flex;align-items:center}
+.m-profp h2{flex:1;font-size:24px;color:var(--gold)}
+#profX{font-size:28px;line-height:1;width:44px;padding:0}
+.m-profp .m-prof,.m-profp .m-avs{width:100%;padding:0;border:0;background:none}
 .plist button.lvb{background:var(--gold);color:var(--ink);box-shadow:none;border:0;border-radius:99px;padding:2px 10px;min-height:0;font-size:12px;font-weight:800}
 .m-net{font-size:14px;color:rgba(242,230,204,.7);margin:14px 0 0;max-width:430px}
 .m-hint{background:rgba(244,200,96,.16);border:1px solid rgba(244,200,96,.5);color:#ffe7a3;border-radius:14px;padding:10px 14px;font-weight:800;margin:0 0 12px;max-width:430px}
@@ -199,7 +215,7 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
 .m-pf input{min-height:42px;background:rgba(255,250,240,.95);border:0;font-weight:800}
 .m-pf .sw button{width:28px;height:28px;min-height:28px;border-width:2px}
 .m-pf .sw button[aria-pressed=true]{border-color:#fff}
-@media (max-width:820px){.mb b{font-size:21px}.m-wrap{display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:18px 16px 28px}.m-left,.m-right{display:contents}.m-fan{order:0;width:min(260px,72%);align-self:center;margin-bottom:-10px}.m-title{order:1;margin:0}.m-tag{order:2;margin:0}.m-prof{order:3;width:100%}.m-hint{order:4;margin:0}.m-nav{order:5}.m-net{order:6;margin:0}.m-title{font-size:clamp(56px,17vw,96px)}.m-vig{background:rgba(4,12,18,.62)}.m-nav,.m-net,.m-hint{max-width:none}}
+@media (max-width:820px){.mb b{font-size:21px}.m-wrap{display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:18px 16px 28px}.m-left,.m-right{display:contents}.m-fan{order:0;width:min(260px,72%);align-self:center;margin-bottom:-10px}.m-title{order:1;margin:0}.m-tag{order:2;margin:0}.m-hint{order:4;margin:0}.m-nav{order:5}.m-net{order:6;margin:0}.m-title{font-size:clamp(56px,17vw,96px)}.m-vig{background:rgba(4,12,18,.62)}.m-nav,.m-net,.m-hint{max-width:none}}
 /* room lobby */
 .glass{background:rgba(10,24,32,.82);border:1px solid rgba(244,200,96,.35);border-radius:24px;padding:26px;width:min(460px,100%);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 30px 80px rgba(0,0,0,.5);max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow:auto;color:#fff}
 .l-h{font-size:22px;color:rgba(242,230,204,.75)}
@@ -279,7 +295,6 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
 .chip .av{width:36px;height:36px;border:2px solid;background:radial-gradient(circle at 50% 35%,#2a4a5a,#0b1a22);overflow:hidden;padding:0}
 .chip .av img{width:100%;height:100%;object-fit:cover;display:block}
 .plist .avi{width:40px;height:40px;border-radius:12px;border:2px solid;object-fit:cover;background:#0b1a22;flex:none}
-@media (max-width:820px){.m-avs{order:3;width:100%}}
 
 /* safe areas (notch, Dynamic Island, rounded corners, home bar) */
 :root{--sat:env(safe-area-inset-top,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);--sal:env(safe-area-inset-left,0px)}
@@ -404,8 +419,8 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
       <nav class="m-nav">
         <button id="bQuick" class="mb hero"><b>Quick Play</b><small>Get matched with players online. Bots fill any empty seats</small></button>
         <button id="bCreate" class="mb"><b>Host online game</b><small>Create a room and invite friends</small></button>
-        <div class="mb mjoin"><b>Join a room</b><div class="mrow"><input id="iCode" maxlength="6" placeholder="Code" autocomplete="off" aria-label="Room code"><button id="bJoin">Join</button></div></div>
-        <div class="mb mbots"><b>Practice vs bots</b><small>Pick how many bots and how tough, then play</small><div class="mrow"><div id="botCount" role="group" aria-label="Number of bots"></div><button id="bBots" class="mplay">Play</button></div><div id="botLv" class="lvseg" role="group" aria-label="Bot difficulty"></div><small id="botLvHint" class="lvhint"></small></div>
+        <div class="mb mjoin"><div class="mrow"><b>Join a room</b><input id="iCode" maxlength="6" placeholder="Code" autocomplete="off" aria-label="Room code"><button id="bJoin">Join</button></div></div>
+        <div class="mb mbots" id="bBots" role="button" tabindex="0" aria-label="Practice vs bots"><div class="mtop"><b>Practice vs bots</b><span class="mgo" aria-hidden="true">Play &#9654;</span></div><div class="mopts"><div class="mopt"><span>Players</span><div id="botCount" class="seg" role="group" aria-label="Number of players"></div></div><div class="mopt"><span>Bots</span><div id="botLv" class="seg" role="group" aria-label="Bot difficulty"></div></div></div></div>
         <button id="bRules2" class="mb slim"><b>How to play</b></button>
       </nav>
       <p id="netNote" class="m-net">Connecting to the online lobby&hellip;</p>
@@ -413,12 +428,18 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
     </div>
     <div class="m-right">
       <div class="m-fan" id="mFan"></div>
+    </div>
+  </div>
+  <button id="bUser" class="m-user" type="button" aria-label="Your player: name, color and avatar" aria-haspopup="dialog" aria-expanded="false"><img id="bUserAv" alt=""></button>
+  <div id="prof" class="m-profbg" hidden>
+    <div class="glass m-profp" role="dialog" aria-modal="true" aria-labelledby="profH">
+      <header><h2 id="profH">Your player</h2><button id="profX" class="chx" type="button" aria-label="Close">&times;</button></header>
       <div class="m-prof">
         <img class="m-av" id="mAv" alt="">
-        <div class="m-pf"><label for="iName">Player name</label><input id="iName" maxlength="14" autocomplete="off" placeholder="Enter your name"><div class="sw" id="swatches"></div></div>
+        <div class="m-pf"><label for="iName">Player name</label><input id="iName" maxlength="14" autocomplete="off" placeholder="Enter your name"><label>Color</label><div class="sw" id="swatches"></div></div>
       </div>
-      <div class="m-avs"><label>Choose your avatar</label><div class="avpick" id="avPick"></div><p class="avname" id="avName"></p>
-      </div>
+      <div class="m-avs"><label>Choose your avatar</label><div class="avpick" id="avPick"></div><p class="avname" id="avName"></p></div>
+      <button id="profOk" class="gold" type="button">Done</button>
     </div>
   </div>
 </div>

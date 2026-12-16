@@ -775,7 +775,7 @@
       $('#bCopy').textContent = (nat || canText()) ? 'Text invite' : 'Copy invite';
       $('#bInfo').onclick = $('#bInfoG').onclick = showInfo;
     }
-    const av = () => { const a = $('#mAv'); a.src = avImg(myAv); a.style.borderColor = hsl(myHue); $('#avName').textContent = AV.LIST[myAv].name + ' \u00b7 ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv)); };
+    const av = () => { const a = $('#mAv'); a.src = avImg(myAv); $('#bUserAv').src = avImg(myAv); $('#bUser').style.borderColor = hsl(myHue); a.style.borderColor = hsl(myHue); $('#avName').textContent = AV.LIST[myAv].name + ' \u00b7 ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv)); };
     $('#avPick').innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="false" title="${esc(d.name)}" aria-label="${esc(d.name)}"><img alt="" src="${avImg(i)}"></button>`).join('');
     $('#avPick').onclick = e => { const b = e.target.closest('button'); if (!b) return; myAv = +b.dataset.av; ls.set('de-av', myAv); av(); SND.play('tap'); };
     $('#lAvPick').onclick = e => {
@@ -788,12 +788,23 @@
     $('#mFan').innerHTML = fan.map((id, i) => { const o = i - 2; return `<div class="fc" style="transform:translate(-50%,-50%) translateX(${o * 26}%) translateY(${Math.abs(o) * 7}%) rotate(${o * 11}deg);z-index:${5 - Math.abs(o)}"><img alt="" src="${ART.faceURL(id)}"></div>`; }).join('');
     const sw = $('#swatches'); sw.innerHTML = HUES.map(h => `<button aria-label="Color" aria-pressed="${h === myHue}" data-h="${h}" style="background:${hsl(h)}"></button>`).join('');
     sw.onclick = e => { const b = e.target.closest('button'); if (!b) return; myHue = +b.dataset.h; sw.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); av(); }; av();
-    const bc = $('#botCount'); const drawBc = () => { bc.innerHTML = [1, 2, 3, 4].map(n => `<button data-n="${n}" aria-pressed="${n === botN}" aria-label="${n} bot${n > 1 ? 's' : ''}">${n}</button>`).join(''); };
-    drawBc(); bc.onclick = e => { const b = e.target.closest('button'); if (!b) return; botN = +b.dataset.n; ls.set('de-bots', botN); drawBc(); };
-    const bl = $('#botLv'); const drawLv = () => { bl.innerHTML = DE.LV.map((n, i) => `<button data-lv="${i}" aria-pressed="${i === botLv}">${n}</button>`).join(''); $('#botLvHint').textContent = LV_HINT[botLv]; };
-    drawLv(); bl.onclick = e => { const b = e.target.closest('button'); if (!b) return; botLv = +b.dataset.lv; ls.set('de-lv', botLv); drawLv(); };
+    // Profile sheet: name, color and avatar live behind the round icon at the top left.
+    const prof = $('#prof'), setProf = on => { prof.hidden = !on; $('#bUser').setAttribute('aria-expanded', on); if (on) { av(); setTimeout(() => $('#profOk').focus(), 0); } else { saveName(); $('#bUser').focus(); } };
+    $('#bUser').onclick = () => { SND.play('tap'); setProf(true); };
+    $('#profX').onclick = $('#profOk').onclick = () => setProf(false);
+    prof.onclick = e => { if (e.target === prof) setProf(false); };
+    $('#iName').onkeydown = e => { if (e.key === 'Enter') setProf(false); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !prof.hidden) setProf(false); });
+    // Practice card: the whole card starts a game, except taps on its player count and difficulty pickers.
+    const bc = $('#botCount'); const drawBc = () => { bc.innerHTML = [2, 3, 4, 5].map(n => `<button type="button" data-n="${n - 1}" aria-pressed="${n - 1 === botN}" aria-label="${n} players">${n}</button>`).join(''); };
+    drawBc(); bc.onclick = e => { const b = e.target.closest('button'); if (!b) return; botN = +b.dataset.n; ls.set('de-bots', botN); drawBc(); SND.play('tap'); };
+    const bl = $('#botLv'); const drawLv = () => { bl.innerHTML = DE.LV.map((n, i) => `<button type="button" data-lv="${i}" aria-pressed="${i === botLv}" title="${esc(LV_HINT[i])}">${n}</button>`).join(''); };
+    drawLv(); bl.onclick = e => { const b = e.target.closest('button'); if (!b) return; botLv = +b.dataset.lv; ls.set('de-lv', botLv); drawLv(); SND.play('tap'); };
+    if (!myName) setTimeout(() => { if (prof.hidden && $('#menu').style.display !== 'none') setProf(true); }, 400);
+    $('.mopts').addEventListener('click', e => e.stopPropagation());
+    $('#bBots').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); e.currentTarget.click(); } };
     const m = /^#r-([a-z0-9]{4,6})$/i.exec(location.hash || '');
-    if (m) { $('#iCode').value = m[1].toUpperCase(); const j = $('#joinHint'); j.style.display = ''; j.textContent = 'You’re invited to room ' + m[1].toUpperCase() + '. Enter your name, then press Join.'; }
+    if (m) { $('#iCode').value = m[1].toUpperCase(); const j = $('#joinHint'); j.style.display = ''; j.textContent = 'You’re invited to room ' + m[1].toUpperCase() + '. Press Join to hop in.'; }
     $('#bQuick').onclick = () => startQuickPlay();
     $('#bQpCancel').onclick = () => leave();
     $('#bCreate').onclick = async () => {
