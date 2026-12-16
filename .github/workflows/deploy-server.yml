@@ -1,5 +1,6 @@
 # Deploys the online backend (server/) to Cloudflare and smoke-tests it.
 # Needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# Run it by hand from the Actions tab (Run workflow) to redeploy without a code change.
 name: Deploy server
 on:
   push:
