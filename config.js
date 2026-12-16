@@ -15,7 +15,12 @@ window.DE_CONFIG = {
   // Required for the App Store (guideline 1.2 needs a way to reach you and to report abuse).
   contact: { email: 'dealestateonline@gmail.com' },
 
-  // Room relays (MQTT over secure WebSockets). The two public test brokers work for friends-and-family play,
+  // The game's own server (Cloudflare Workers + Durable Objects, code in server/). Online rooms, Quick Play,
+  // accounts and friends all go through it. Leave empty to fall back to the public MQTT relays below
+  // (no accounts or friends then). Every player must use the same setting.
+  server: 'https://deal-estate.dealestateonline.workers.dev',
+
+  // Fallback room relays (MQTT over secure WebSockets), used only when `server` is empty. The two public test brokers work for friends-and-family play,
   // but their operators offer no uptime promise. Before launch, put your own broker first
   // (see docs/BACKEND.md), e.g. 'wss://<your-id>.emqxsl.com:8084/mqtt'. Every player must use the same list.
   relays: ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'],
@@ -26,7 +31,7 @@ window.DE_CONFIG = {
   // Quick Play matchmaking. A lone player keeps searching until a second human is found. Then a countdown runs,
   // restarting each time another human joins, and when it ends the host fills the empty seats with bots.
   quickPlay: {
-    countdownSec: 12,      // 5 to 15
+    countdownSec: 12,      // 5 to 15. With `server` set, the server's QP_COUNTDOWN_SEC (server/wrangler.jsonc) runs the clock; keep the two equal
     tableSize: 4,          // seats per Quick Play game (2 to 5); a full table of humans starts right away
     botLevel: 'medium',    // bots that fill empty seats and take over for players who leave
     dropTakeoverSec: 10,   // a player who loses connection mid-game is played by a bot after this long (they can come back)

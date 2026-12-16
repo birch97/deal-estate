@@ -1,0 +1,16 @@
+{
+  "name": "deal-estate-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deal Estate online backend: rooms, Quick Play matchmaking, accounts and friends (Cloudflare Workers + Durable Objects).",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "smoke": "node test/smoke.mjs",
+    "smoke:local": "node test/smoke.mjs http://127.0.0.1:8787 --dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}
