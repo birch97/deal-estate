@@ -252,6 +252,35 @@
   const isEmo = t => /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s){1,8}$/u.test(t) && !/^[\d#*\s]+$/.test(t);
   const CHAT = { log: [], seen: {}, n: Math.floor(Date.now() / 1000), out: [], unread: 0, pops: ls.get('de-chatpop') !== '0', muted: new Set(), blockedNames: new Set(), sent: [] };
   const chatOpen = () => !$('#chat').hidden;
+  // ---------------- age assurance (iOS app) ----------------
+  // Apple's Declared Age Range API (iOS 26.2+), asked only where the law requires age checks (for example Texas,
+  // Utah, Louisiana), via the native AgeRange plugin. Players Apple reports as under 18, who decline to share
+  // their age there, or whose parents turned on communication limits, keep bots, rooms and Quick Play, but chat
+  // with other players and friends are off. Elsewhere, and on the website, nothing changes (the game is 13+).
+  const AGE = { minor: ls.get('de-minor') === '1' };
+  const chatOff = () => AGE.minor && mode !== 'local';
+  const MINOR_MSG = 'Chat with other players and friends are off for players under 18.';
+  async function ageCheck() {
+    const c = window.Capacitor; if (!(c && c.isNativePlatform && c.isNativePlatform())) return;
+    let P = null; try { P = c.registerPlugin ? c.registerPlugin('AgeRange') : (c.Plugins && c.Plugins.AgeRange); } catch (e) { P = null; }
+    if (!P) return;
+    let r = null; try { r = await P.check(); } catch (e) { r = null; }
+    const st = r && r.status;
+    let minor = AGE.minor;
+    if (st === 'minor' || st === 'declined' || st === 'limited') minor = true;
+    else if (st === 'adult' || st === 'unregulated') minor = false;   // 'unavailable' or an error keeps the last answer
+    const was = AGE.minor; AGE.minor = minor; ls.set('de-minor', minor ? '1' : '0');
+    ageApply(was);
+  }
+  function ageApply(was) {
+    document.body.classList.toggle('minor', AGE.minor);
+    if (AGE.minor) {
+      if (window.SOCIAL && SOCIAL.available && SOCIAL.signedIn) SOCIAL.signOut(true);
+      $('#chatpops').innerHTML = ''; CHAT.unread = 0; chatBadge();
+    } else if (was && window.SOCIAL && SOCIAL.available && !SOCIAL.signedIn) SOCIAL.start({ name: myName, hue: myHue, av: myAv });
+    chatRender(); renderFriends();
+    if ($('#bInvFr') && AGE.minor) $('#bInvFr').style.display = 'none';
+  }
   function chatWho(pid, pr) {
     const pi = S ? S.p.findIndex(P => P.id === pid) : -1, P = pi >= 0 ? S.p[pi] : null;
     return { pi, name: P ? P.n : cleanName(pr && pr.name), hue: P ? P.hu : (pr && pr.hue) | 0, av: P ? P.av : (pr && pr.av) | 0 };
@@ -270,6 +299,7 @@
   function chatRender() {
     const ol = $('#chLog'); if (!ol) return;
     ol.innerHTML = '';
+    if (chatOff()) { const li = document.createElement('li'); li.className = 'sys'; li.textContent = MINOR_MSG + ' You can still chat with bots in Practice vs bots.'; ol.appendChild(li); return; }
     const list = CHAT.log.filter(m => !isBlocked(m.pid, m.name));
     if (!list.length) { const li = document.createElement('li'); li.className = 'sys'; li.textContent = mode === 'local' ? 'Chat with the bots, or try it in an online room with friends.' : 'Say hi to the table. Messages are encrypted end to end, like your moves.'; ol.appendChild(li); }
     for (const m of list) {
@@ -288,6 +318,7 @@
     setTimeout(() => { d.classList.add('out'); setTimeout(() => d.remove(), 400); }, 4200 + Math.min(m.t.length * 40, 2500));
   }
   function chatOnPeers() {
+    if (AGE.minor) return;
     for (const p of NET.peers) {
       if (p.isMe || p.sameTab) continue;
       const pr = p.presence, pid = typeof pr.pid === 'string' ? pr.pid.slice(0, 20) : null; if (!pid || pid === myPid) continue;
@@ -302,6 +333,7 @@
     }
   }
   function chatSend(raw) {
+    if (chatOff()) { toast(MINOR_MSG, 'err'); return false; }
     const t = cleanChat(raw); if (!t) return false;
     const now = Date.now(); CHAT.sent = CHAT.sent.filter(x => now - x < 10000);
     if (CHAT.sent.length >= 5 || now - (CHAT.sent[CHAT.sent.length - 1] || 0) < 1000) { toast('Slow down a little', 'err'); return false; }
@@ -764,7 +796,7 @@
     const lp = $('#lAvPick'); lp.parentElement.style.display = myP0 ? '' : 'none';
     if (myP0) lp.innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="${myP0.av === i}" class="${S.p.some(p => p !== myP0 && p.av === i) ? 'taken' : ''}" title="${esc(d.name)}"><img alt="${esc(d.name)}" src="${avImg(i)}"></button>`).join('');
     $('#bAddBot').style.display = host ? '' : 'none'; $('#bStart').style.display = host ? '' : 'none';
-    $('#bInvFr').style.display = window.SOCIAL && SOCIAL.available && !(S && S.qp) ? '' : 'none';
+    $('#bInvFr').style.display = window.SOCIAL && SOCIAL.available && !(S && S.qp) && !AGE.minor ? '' : 'none';
     $('#lShare').textContent = window.SOCIAL && SOCIAL.signedIn ? 'Invite friends in one tap, or text anyone the room code.' : 'Text friends the room code. They enter it under Join a room.';
     $('#bAddBot').disabled = list.length >= 5; $('#bStart').disabled = list.length < 2;
   }
@@ -962,6 +994,7 @@
   }
   function renderFriends() {
     const el = $('#paneFr'); if (!el || el.hidden || !window.SOCIAL) return;
+    if (AGE.minor) { el.innerHTML = '<p class="fr-empty">' + MINOR_MSG + '</p>'; return; }
     const keep = $('#frCode') ? $('#frCode').value : '';
     if (!SOCIAL.signedIn) {
       const btn = SOCIAL.busy ? '<button class="apple" disabled>Signing in…</button>'
@@ -988,6 +1021,7 @@
   }
   async function onFriendsClick(e) {
     const b = e.target && e.target.closest && e.target.closest('[data-fa]'); if (!b || b.disabled) return;
+    if (AGE.minor) return;
     const a = b.dataset.fa, aid = b.dataset.aid; SND.play('tap');
     if (a === 'apple') { saveName(); SOCIAL.signInApple({ name: myName, hue: myHue, av: myAv }); }
     else if (a === 'dev') { saveName(); SOCIAL.signInDev(myName + '-' + myPid, { name: myName, hue: myHue, av: myAv }); }
@@ -1005,7 +1039,7 @@
     }
     else if (a === 'out') SOCIAL.signOut();
     else if (a === 'del') {
-      const v = await pick({ title: 'Delete your account?', sub: 'This permanently deletes your friend code, friends list and requests from our server. Your player name and avatar stay on this device, and you can still play.', buttons: [{ label: 'Delete account', cls: 'pri', value: 1 }] });
+      const v = await pick({ title: 'Delete your account?', sub: 'This permanently deletes your friend code, friends list and requests from our server. Your player name and avatar stay on this device, and you can still play. To also unlink Sign in with Apple, open iPhone Settings, tap your name, then Sign-In & Security, then Sign in with Apple.', buttons: [{ label: 'Delete account', cls: 'pri', value: 1 }] });
       if (v) SOCIAL.deleteAccount();
     }
   }
@@ -1061,10 +1095,10 @@
       $('#avName').textContent = AV.LIST[myAv].name + ' · ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv));
     });
     SOCIAL.on('auth', a => { if (a.first) toast('Signed in. Share your friend code to add friends'); });
-    SOCIAL.on('invite', showInvite);
+    SOCIAL.on('invite', m => { if (!AGE.minor) showInvite(m); });
     SOCIAL.on('note', m => { toast(m.msg); if (m.kind === 'req') SND.play('chat'); });
     SOCIAL.on('err', msg => toast(msg, 'err'));
-    SOCIAL.start({ name: myName, hue: myHue, av: myAv });
+    if (!AGE.minor) SOCIAL.start({ name: myName, hue: myHue, av: myAv });
     socialBadge();
   }
 
@@ -1189,6 +1223,6 @@
       document.body.style.background = 'radial-gradient(circle at 50% 40%,#1f7a52,#0b2230)';
     }
     $('#loading').remove();
-    setupMenu(); render(); updateNetNote(); initRoom(); setupSocial();
+    setupMenu(); render(); updateNetNote(); initRoom(); setupSocial(); ageApply(false); ageCheck();
   })();
 })();
