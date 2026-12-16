@@ -698,6 +698,7 @@
   const touchy = matchMedia('(pointer: coarse)').matches;
   function renderRoll() {
     const box = $('#rollui');
+    document.body.classList.toggle('rollph', !!(S.ph === 'roll' && S.roll));
     if (S.ph !== 'roll' || !S.roll) { box.style.display = 'none'; rolling = false; return; }
     box.style.display = '';
     const R = S.roll, me = seat(), wait = DE.rollWaiting(S);
@@ -714,15 +715,19 @@
   function doRoll() { if (!S || S.ph !== 'roll' || rolling || !DE.rollWaiting(S).includes(seat())) return; rolling = true; SND.play('roll'); send({ k: 'roll' }); setTimeout(() => { if (rolling) { rolling = false; if (S && S.ph === 'roll') renderRoll(); } }, 5000); if (S && S.ph === 'roll') renderRoll(); }
   {
     const die = $('#rDie'); let st = null;
-    die.addEventListener('pointerdown', e => { st = { y: e.clientY, t: performance.now(), type: e.pointerType }; try { die.setPointerCapture(e.pointerId); } catch (x) { } });
-    die.addEventListener('pointermove', e => { if (!st) return; const dy = Math.min(0, e.clientY - st.y); die.style.transform = `translateY(${Math.max(dy, -60)}px)`; });
+    die.addEventListener('pointerdown', e => { st = { y: e.clientY, t: performance.now(), type: e.pointerType, pts: [[e.clientY, performance.now()]] }; try { die.setPointerCapture(e.pointerId); } catch (x) { } });
+    let raf = 0, ty = 0;
+    const paint = () => { raf = 0; die.style.transform = ty ? `translate3d(0,${ty}px,0) rotate(${ty * 0.12}deg) scale(${1 + Math.min(0.06, -ty / 1000)})` : ''; };
+    const release = () => { st = null; ty = 0; if (raf) cancelAnimationFrame(raf); raf = 0; die.classList.remove('drag'); die.style.transform = ''; };
+    die.addEventListener('pointermove', e => { if (!st) return; const now = performance.now(); st.pts.push([e.clientY, now]); while (st.pts.length > 2 && now - st.pts[0][1] > 120) st.pts.shift(); const dy = Math.min(0, e.clientY - st.y); if (dy < -2) die.classList.add('drag'); ty = Math.round(Math.max(dy, -60)); if (!raf) raf = requestAnimationFrame(paint); });
     const end = e => {
-      if (!st) return; const dy = st.y - e.clientY, dt = Math.max(1, performance.now() - st.t), type = st.type; st = null; die.style.transform = '';
-      const flick = dy > 30 && dy / dt > 0.25;
+      if (!st) return; const now = performance.now(), dy = st.y - e.clientY, type = st.type, q = st.pts.find(p => now - p[1] <= 120) || st.pts[0], v = (q[0] - e.clientY) / Math.max(16, now - q[1]); release();
+      // judge speed over the last ~120ms, so a slow drag that ends in a flick still counts
+      const flick = dy > 24 && v > 0.2;
       if (flick || (type === 'mouse' && Math.abs(dy) < 8)) doRoll();
       else if (type !== 'mouse') { $('#rHint').textContent = 'Flick it upward to roll!'; }
     };
-    die.addEventListener('pointerup', end); die.addEventListener('pointercancel', () => { st = null; die.style.transform = ''; });
+    die.addEventListener('pointerup', end); die.addEventListener('pointercancel', release);
     die.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doRoll(); } });
   }
   let lastOver = '';

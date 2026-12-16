@@ -277,10 +277,15 @@ button.mb:hover:not(:disabled):before,.mb:focus-within:before{transform:scaleY(1
 .r-face{font-family:var(--fd);font-size:44px;line-height:1;color:var(--red)}
 .r-cap{font-size:11px;font-weight:800;color:var(--muted);line-height:1.1}
 .r-die{display:grid;place-content:center;gap:2px;width:108px;height:108px;min-height:108px}
+.r-die{will-change:transform;backface-visibility:hidden;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 .r-die.ready{animation:wob 3.4s ease-in-out infinite}
-.r-die.rolling{animation:shake .7s ease-in-out infinite}
+.r-die.rolling{animation:shake .42s linear infinite}
+.r-die.drag{animation:none;transition:none}
 @keyframes wob{0%,100%{transform:rotate(-2deg) translateY(0)}50%{transform:rotate(2deg) translateY(-3px)}}
-@keyframes shake{0%,100%{transform:rotate(-7deg) translateY(-3px)}50%{transform:rotate(7deg)}}
+@keyframes shake{0%,100%{transform:translate(0,0) rotate(0)}12.5%{transform:translate(-2px,-3px) rotate(-6deg)}25%{transform:translate(2px,-1px) rotate(5deg)}37.5%{transform:translate(-1px,-4px) rotate(-4deg)}50%{transform:translate(2px,-2px) rotate(6deg)}62.5%{transform:translate(-2px,-1px) rotate(-5deg)}75%{transform:translate(1px,-3px) rotate(4deg)}87.5%{transform:translate(-1px,-1px) rotate(-3deg)}}
+.rollph #bottom{visibility:hidden}
+@media (max-height:700px){.r-in{padding:12px 14px;gap:8px}.r-in h3{font-size:20px}#rList li{padding:3px 5px 3px 10px;font-size:13px}#rList b{width:26px;height:26px;font-size:16px}.r-die{width:92px;height:92px;min-height:92px;border-radius:20px}.r-face{font-size:38px}}
+@media (prefers-reduced-motion:reduce){.r-die.ready,.r-die.rolling{animation:none}}
 .r-hint{margin:0;font-weight:800;color:rgba(242,230,204,.8);font-size:14px;text-align:center}
 
 .m-av{width:84px;height:84px;border-radius:20px;background:radial-gradient(circle at 50% 35%,#2a4a5a,#0b1a22);object-fit:cover;flex:none;border:2px solid rgba(244,200,96,.5)}
@@ -561,19 +566,19 @@ body:not(.ingame)>#toasts{top:auto!important;bottom:calc(var(--sab,0px) + var(--
 }
 </script>
 <!-- Bump ?v= on every release so browsers fetch the new game files instead of a cached copy. -->
-<script src="config.js?v=20261216a"></script>
-<script src="ads.js?v=20261216a"></script>
+<script src="config.js?v=20261216b"></script>
+<script src="ads.js?v=20261216b"></script>
 <script src="vendor/mqtt.min.js"></script>
-<script src="net-relay.js?v=20261216a"></script>
-<script src="net-cloud.js?v=20261216a"></script>
-<script src="matchmaker.js?v=20261216a"></script>
-<script src="social.js?v=20261216a"></script>
-<script src="engine.js?v=20261216a"></script>
+<script src="net-relay.js?v=20261216b"></script>
+<script src="net-cloud.js?v=20261216b"></script>
+<script src="matchmaker.js?v=20261216b"></script>
+<script src="social.js?v=20261216b"></script>
+<script src="engine.js?v=20261216b"></script>
 <script>
 {
   const s = document.createElement('script');
   s.src = 'vendor/three.min.js';
-  s.onload = () => { const a = document.createElement('script'); a.src = 'art.js?v=20261216a'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js?v=20261216a'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js?v=20261216a'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js?v=20261216a'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
+  s.onload = () => { const a = document.createElement('script'); a.src = 'art.js?v=20261216b'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js?v=20261216b'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js?v=20261216b'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js?v=20261216b'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
   s.onerror = () => { document.getElementById('loadmsg').textContent = 'Could not load the 3D engine. Please restart the game.'; };
   document.body.appendChild(s);
 }
