@@ -9,6 +9,13 @@ Preview them in `avatar-lab.html`; tap the reaction buttons to see cheer, sad an
 | Executive Branch | The Founding Wig, Senator Filibuster, Secret Service Sam, Landslide Larry, Pardoned Turkey, Vice Eagle |
 | Knockoff Legends | Sherlock Homes, Count Rentula, Frankenrenter, Robin Hoodie, Genie of the Lease, Captain Foreclosure |
 
+## Art direction
+
+- Chibi proportions: the head is about as big as the body, so faces read at thumbnail size.
+- Cel shading with three tone steps and a dark ink outline on every solid part.
+- Faces are painted on a canvas wrapped over the head, so they blink, talk, wink and change mood. The painted face is named `faceSlot`, so the face-scan feature still works.
+- One personality loop per character (the senator never stops talking, the toaster pops, the skull laughs until it cries).
+
 Each avatar uses the same `{ name, blurb, color, build() }` shape as `avatars.js`.
 To ship a pack, load `avatar-packs.js` after `avatars.js` and call `AV_PACKS.install('brainrot')`
 (or `executive`, `legends`); it appends the pack to `AV.LIST`. Saved avatar indexes for the
