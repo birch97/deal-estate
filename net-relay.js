@@ -138,8 +138,15 @@
   // In-app browsers (Instagram, Facebook, TikTok, Snapchat...) pause pages more aggressively than Safari or Chrome.
   const ua = navigator.userAgent || '';
   window.__inApp = /Instagram|FBAN|FBAV|FB_IAB|Messenger|TikTok|musical_ly|Snapchat|Line\/|LinkedInApp|Twitter|GSA\//.test(ua) ? (ua.match(/Instagram|FBAN|FBAV|Messenger|TikTok|Snapchat|Line|LinkedInApp|Twitter|GSA/) || ['an app'])[0].replace(/FBAN|FBAV/, 'Facebook').replace('GSA', 'Google app') : '';
+  // The MQTT library (~345 KB) is only needed for this fallback, so it loads on the first join instead of on every launch.
+  let mqttLoad = null;
+  const loadMqtt = () => typeof mqtt !== 'undefined' ? Promise.resolve() : mqttLoad || (mqttLoad = new Promise(ok => {
+    const s = document.createElement('script'); s.src = 'vendor/mqtt.min.js';
+    s.onload = () => ok(); s.onerror = () => { mqttLoad = null; ok(); }; // join() reports the failure; a later join retries
+    document.head.appendChild(s);
+  }));
   window.__mockRoom = {
-    join: async n => { if (typeof mqtt === 'undefined') throw new Error('Relay library failed to load'); const r = makeRoom(n); await r._ready; return r; },
+    join: async n => { await loadMqtt(); if (typeof mqtt === 'undefined') throw new Error('Relay library failed to load'); const r = makeRoom(n); await r._ready; return r; },
     presence() { return Promise.resolve(); }, onPeers() { return () => { }; },
   };
 })();
