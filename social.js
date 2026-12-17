@@ -121,6 +121,9 @@
   S.deleteAccount = () => { if (!raw({ t: 'delete' })) fire('err', 'You’re offline. Connect, then try again.'); };
   S.add = code => raw({ t: 'add', code }) || fire('err', 'You’re offline right now.');
   ['accept', 'decline', 'cancel', 'remove', 'seen'].forEach(k => { S[k] = aid => raw({ t: k, aid }); });
+  // block / unblock another account: by { aid } (Friends tab) or { code } (their friend code, from a room)
+  S.block = who => raw(Object.assign({ t: 'block' }, who));
+  S.unblock = who => raw(Object.assign({ t: 'unblock' }, who));
   S.invite = (aid, room) => raw({ t: 'invite', aid, room }) || fire('err', 'You’re offline right now.');
   S.status = (s, room) => { const n = { st: s, room: room || '' }; if (n.st === st.st && n.room === st.room) return; st = n; raw({ t: 'status', st: n.st, room: n.room }); };
   S.profile = p => { const n = { name: p.name, hue: p.hue | 0, av: p.av | 0 }; if (prof && n.name === prof.name && n.hue === prof.hue && n.av === prof.av) return; prof = n; raw(Object.assign({ t: 'prof' }, n)); };

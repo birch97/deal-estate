@@ -12,7 +12,7 @@ Hosted with GitHub Pages: Settings → Pages → Branch `main` → Save.
 
 ## iOS app
 
-The same game ships as an iOS app with ads (Capacitor 9 + Google AdMob). The website stays ad free.
+The same game ships as an iOS app (Capacitor 9). Version 1.0 has no ads; the ad code can be switched back on later (see the build doc).
 
 ```bash
 npm install

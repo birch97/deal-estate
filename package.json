@@ -12,7 +12,6 @@
     "bots:arena": "node scripts/bot-arena.js"
   },
   "dependencies": {
-    "@capacitor-community/admob": "9.0.1",
     "@capacitor/core": "9.2.0",
     "@capacitor/ios": "9.2.0"
   },

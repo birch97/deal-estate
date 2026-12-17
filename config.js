@@ -35,6 +35,7 @@ window.DE_CONFIG = {
     tableSize: 4,          // seats per Quick Play game (2 to 5); a full table of humans starts right away
     botLevel: 'medium',    // bots that fill empty seats and take over for players who leave
     dropTakeoverSec: 10,   // a player who loses connection mid-game is played by a bot after this long (they can come back)
+    botsAfterSec: 20,      // a player searching alone this long is offered "Play with bots now"
   },
 
   // Ads (iOS app only; the website never shows ads). Off for now: see `enabled` below. The ids are Google's official TEST ids,
