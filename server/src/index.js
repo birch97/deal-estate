@@ -102,10 +102,11 @@ export class Room extends DurableObject {
 
 /* ------------------------------------------------------------------------------------------------
    Matchmaker: the single source of truth for Quick Play.
-   client -> {t:'search', pid, name, hue, av}
+   client -> {t:'search', pid, name, hue, av, fc?, bn?:[names], bc?:[friend codes]}   bn/bc: players this one blocked
    server -> {t:'state', phase:'search'|'count', players:[{pid,name,hue,av}], endsInMs, waiting}
              {t:'match', code, host, ids, hostPid}
-   Rules: searchers queue in arrival order, in tables of QP_TABLE. A lone player waits. Once a table has two
+   Rules: searchers queue in arrival order, in tables of QP_TABLE. Two players who blocked each other (either way)
+   are never put at the same table. A lone player waits. Once a table has two
    humans a countdown runs; each new human restarts it. When it ends, or the table is full, the table is sent to
    a fresh room (the first player hosts and fills empty seats with bots). Closing the socket cancels. */
 export class Matchmaker extends DurableObject {
@@ -126,7 +127,10 @@ export class Matchmaker extends DurableObject {
       const m = parse(ev.data); if (!m) return;
       if (m.t === 'search' && !me && typeof m.pid === 'string' && /^[a-z0-9]{4,24}$/.test(m.pid)) {
         this.q = this.q.filter(e => { if (e.pid === m.pid) { try { e.ws.close(4000, 'replaced'); } catch (x) { } return false; } return true; });
-        me = { ws: server, pid: m.pid, name: cleanName(m.name), hue: cleanHue(m.hue), av: cleanAv(m.av), t: Date.now(), last: '' };
+        const list = (v, f) => new Set((Array.isArray(v) ? v : []).slice(0, 200).filter(x => typeof x === 'string').map(f).filter(Boolean));
+        me = { ws: server, pid: m.pid, name: cleanName(m.name), hue: cleanHue(m.hue), av: cleanAv(m.av), t: Date.now(), last: '',
+          fc: typeof m.fc === 'string' && /^[A-Z0-9]{6}$/.test(m.fc) ? m.fc : '',
+          bn: list(m.bn, x => { const n = cleanName(x); return n === 'Player' ? '' : n; }), bc: list(m.bc, x => /^[A-Z0-9]{6}$/.test(x) ? x : '') };
         this.q.push(me); this.step();
       }
     });
@@ -138,8 +142,8 @@ export class Matchmaker extends DurableObject {
     clearTimeout(this.timer); this.timer = null;
     const now = Date.now(), prof = e => ({ pid: e.pid, name: e.name, hue: e.hue, av: e.av });
     const next = new Map(); let soonest = Infinity;
-    for (let s = 0; s < this.q.length; s += this.TABLE) {
-      const g = this.q.slice(s, s + this.TABLE), lead = g[0].pid, ids = g.map(e => e.pid);
+    for (const g of this.tables()) {
+      const lead = g[0].pid, ids = g.map(e => e.pid);
       if (g.length < 2) { g.forEach(e => this.tell(e, { t: 'state', phase: 'search', players: [prof(e)], waiting: this.q.length })); continue; }
       const prev = this.dl.get(lead);
       const added = !prev || ids.some(id => !prev.ids.includes(id));
@@ -150,6 +154,17 @@ export class Matchmaker extends DurableObject {
     }
     this.dl = next;
     if (soonest < Infinity) this.timer = setTimeout(() => this.step(), Math.max(20, soonest - Date.now()));
+  }
+  // Seat the queue in arrival order: each player joins the first table with room and nobody they blocked
+  // (or who blocked them); otherwise they start a new table.
+  tables() {
+    const out = [];
+    const clash = (a, b) => a.bn.has(b.name) || b.bn.has(a.name) || (b.fc && a.bc.has(b.fc)) || (a.fc && b.bc.has(a.fc));
+    for (const e of this.q) {
+      const g = out.find(t => t.length < this.TABLE && !t.some(x => clash(x, e)));
+      if (g) g.push(e); else out.push([e]);
+    }
+    return out;
   }
   // resend the countdown only when the group changes or the clock moved (keeps clients in sync, stays quiet)
   tell(e, o) { const k = JSON.stringify([o.phase, (o.players || []).map(p => p.pid), o.endsInMs ? Math.round((Date.now() + o.endsInMs) / 500) : 0]); if (k !== e.last) { e.last = k; send(e.ws, o); } }
@@ -169,6 +184,7 @@ export class Matchmaker extends DurableObject {
    client -> {t:'auth', tok} | {t:'apple', idt, code} | {t:'dev', sub} (local testing only)
              {t:'prof', name, hue, av}            {t:'status', st:'menu'|'qp'|'lobby'|'game', room}
              {t:'add', code}  {t:'accept'|'decline'|'cancel'|'remove', aid}  {t:'invite', aid, room}
+             {t:'block', aid | code}  {t:'unblock', aid | code}   (state.blocked lists the players you blocked)
              {t:'signout'}  {t:'delete'}
    server -> {t:'authed', tok?, me}  {t:'authfail', why}  {t:'state', me, friends, inReq, outReq}
              {t:'invite', from, room, at}  {t:'note', msg}  {t:'err', msg}  {t:'deleted'} */
@@ -227,7 +243,9 @@ export class Social extends DurableObject {
         CREATE TABLE IF NOT EXISTS friends (a TEXT NOT NULL, b TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (a, b));
         CREATE TABLE IF NOT EXISTS requests (fa TEXT NOT NULL, ta TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (fa, ta));
         CREATE INDEX IF NOT EXISTS requests_ta ON requests(ta);
-        CREATE TABLE IF NOT EXISTS invites (ta TEXT NOT NULL, fa TEXT NOT NULL, room TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (ta, fa));`);
+        CREATE TABLE IF NOT EXISTS invites (ta TEXT NOT NULL, fa TEXT NOT NULL, room TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (ta, fa));
+        CREATE TABLE IF NOT EXISTS blocks (a TEXT NOT NULL, b TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (a, b));
+        CREATE INDEX IF NOT EXISTS blocks_b ON blocks(b);`);
       let pep = this.sql.exec('SELECT v FROM meta WHERE k = ?', 'pepper').toArray()[0];
       if (!pep) { pep = { v: b64url(crypto.getRandomValues(new Uint8Array(32))) }; this.sql.exec('INSERT INTO meta (k, v) VALUES (?, ?)', 'pepper', pep.v); }
       this.pepper = pep.v;
@@ -261,7 +279,8 @@ export class Social extends DurableObject {
       .map(x => { const o = on.get(x.aid); return Object.assign(this.pub(x), { code: x.code, on: !!o, st: o ? o.st : '', room: o && o.st === 'lobby' ? o.room : '' }); });
     const inReq = this.all('SELECT x.aid, x.name, x.hue, x.av, r.at FROM requests r JOIN accounts x ON x.aid = r.fa WHERE r.ta = ? ORDER BY r.at DESC', aid).map(x => Object.assign(this.pub(x), { at: x.at }));
     const outReq = this.all('SELECT x.aid, x.code, x.name, x.hue, x.av, r.at FROM requests r JOIN accounts x ON x.aid = r.ta WHERE r.fa = ? ORDER BY r.at DESC', aid).map(x => Object.assign(this.pub(x), { code: x.code, at: x.at }));
-    return { t: 'state', me: this.me(a), friends, inReq, outReq };
+    const blocked = this.all('SELECT x.aid, x.code, x.name, x.hue, x.av FROM blocks k JOIN accounts x ON x.aid = k.b WHERE k.a = ? ORDER BY k.at DESC', aid).map(x => Object.assign(this.pub(x), { code: x.code }));
+    return { t: 'state', me: this.me(a), friends, inReq, outReq, blocked };
   }
   push(aid) { const ss = this.socketsOf(aid); if (!ss.length) return; const st = JSON.stringify(this.stateFor(aid)); ss.forEach(w => send(w, st)); }
   pushFriends(aid) { this.all('SELECT b FROM friends WHERE a = ?', aid).forEach(r => this.push(r.b)); }
@@ -337,6 +356,9 @@ export class Social extends DurableObject {
           const b = code.length === 6 && this.one('SELECT * FROM accounts WHERE code = ?', code);
           if (!b) return send(ws, { t: 'err', msg: 'No player has that friend code.' });
           if (b.aid === me) return send(ws, { t: 'err', msg: 'That’s your own friend code.' });
+          if (this.one('SELECT 1 AS x FROM blocks WHERE a = ? AND b = ?', me, b.aid)) return send(ws, { t: 'err', msg: 'You blocked ' + b.name + '. Unblock them in Friends first.' });
+          // blocked by them: look the same as a sent request, without sending anything
+          if (this.one('SELECT 1 AS x FROM blocks WHERE a = ? AND b = ?', b.aid, me)) return send(ws, { t: 'note', msg: 'Friend request sent to ' + b.name + '.' });
           if (this.one('SELECT 1 AS x FROM friends WHERE a = ? AND b = ?', me, b.aid)) return send(ws, { t: 'note', msg: b.name + ' is already your friend.' });
           if (this.one('SELECT 1 AS x FROM requests WHERE fa = ? AND ta = ?', b.aid, me)) return this.befriend(me, b.aid, ws);
           if (this.all('SELECT 1 AS x FROM requests WHERE fa = ?', me).length >= MAX_OUT) return send(ws, { t: 'err', msg: 'You have too many requests waiting. Cancel some first.' });
@@ -371,6 +393,17 @@ export class Social extends DurableObject {
           const f = this.one('SELECT name FROM accounts WHERE aid = ?', b);
           return send(ws, { t: 'note', msg: to.length ? 'Invite sent to ' + f.name + '.' : f.name + ' is offline. They’ll see your invite when they open the game in the next 10 minutes.' });
         }
+        case 'block': case 'unblock': {
+          const b = typeof m.code === 'string' ? (this.one('SELECT aid FROM accounts WHERE code = ?', m.code.toUpperCase()) || {}).aid : String(m.aid || '');
+          if (!b || b === me || !this.one('SELECT 1 AS x FROM accounts WHERE aid = ?', b)) return;
+          if (m.t === 'unblock') { this.sql.exec('DELETE FROM blocks WHERE a = ? AND b = ?', me, b); this.push(me); return; }
+          if (this.all('SELECT 1 AS x FROM blocks WHERE a = ?', me).length >= 500) return send(ws, { t: 'err', msg: 'Your blocked list is full.' });
+          this.sql.exec('INSERT OR IGNORE INTO blocks (a, b, at) VALUES (?, ?, ?)', me, b, Date.now());
+          this.sql.exec('DELETE FROM friends WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)', me, b, b, me);
+          this.sql.exec('DELETE FROM requests WHERE (fa = ? AND ta = ?) OR (fa = ? AND ta = ?)', me, b, b, me);
+          this.sql.exec('DELETE FROM invites WHERE (ta = ? AND fa = ?) OR (ta = ? AND fa = ?)', me, b, b, me);
+          this.push(me); this.push(b); return;
+        }
         case 'seen': this.sql.exec('DELETE FROM invites WHERE ta = ? AND fa = ?', me, String(m.aid)); return;
         case 'signout': {
           if (typeof m.tok === 'string') this.sql.exec('DELETE FROM sessions WHERE th = ?', await sha256(m.tok));
@@ -400,6 +433,7 @@ export class Social extends DurableObject {
     this.sql.exec('DELETE FROM friends WHERE a = ? OR b = ?', a.aid, a.aid);
     this.sql.exec('DELETE FROM requests WHERE fa = ? OR ta = ?', a.aid, a.aid);
     this.sql.exec('DELETE FROM invites WHERE fa = ? OR ta = ?', a.aid, a.aid);
+    this.sql.exec('DELETE FROM blocks WHERE a = ? OR b = ?', a.aid, a.aid);
     this.sql.exec('DELETE FROM sessions WHERE aid = ?', a.aid);
     this.sql.exec('DELETE FROM accounts WHERE aid = ?', a.aid);
     for (const w of this.socketsOf(a.aid)) { w.serializeAttachment({}); send(w, { t: 'deleted' }); }

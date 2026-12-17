@@ -7,7 +7,8 @@
      h.cancel()
 
    Rules (Alex's spec):
-   - A lone player keeps searching until a second human is found. No "play with bots now" option.
+   - A lone player keeps searching until a second human is found. After quickPlay.botsAfterSec (20 s) app.js
+     also offers "Play with bots now", which cancels the search and starts an offline game.
    - Once two humans are matched, a countdown starts. Every new human who joins the group restarts it.
    - When the countdown ends (or the table is full of humans) the group goes to a fresh room, and the host fills
      the empty seats with bots.
@@ -107,7 +108,7 @@
     const update = u => { const k = JSON.stringify([u.phase, u.players.map(p => p.pid), u.endsAt ? Math.round(u.endsAt / 250) : 0]); if (k !== lastUpd) { lastUpd = k; try { cb.onUpdate && cb.onUpdate(u); } catch (e) { console.error(e); } } };
     const stop = () => { clearInterval(ping); const s = ws; ws = null; if (s) { s.onclose = null; try { s.close(1000); } catch (e) { } } };
     try { ws = new WebSocket(url); } catch (e) { setTimeout(() => cb.onError && cb.onError('Could not reach the matchmaking server'), 0); return { cancel() { done = true; } }; }
-    ws.onopen = () => { ws.send(JSON.stringify({ t: 'search', pid: me.pid, name: me.name, hue: me.hue | 0, av: me.av | 0 })); ping = setInterval(() => { try { ws && ws.send('ping'); } catch (e) { } }, 20000); };
+    ws.onopen = () => { ws.send(JSON.stringify({ t: 'search', pid: me.pid, name: me.name, hue: me.hue | 0, av: me.av | 0, fc: me.fc || undefined, bn: me.bn || [], bc: me.bc || [] })); ping = setInterval(() => { try { ws && ws.send('ping'); } catch (e) { } }, 20000); };
     ws.onmessage = ev => {
       if (done || ev.data === 'pong') return;
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }

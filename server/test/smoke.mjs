@@ -65,6 +65,18 @@ ok(h.ok === true, 'health ' + JSON.stringify(h));
   ok(mx && my && mx.code === my.code && mx.host !== my.host, 'match: both sent to the same room, one host');
 }
 
+// match: players who blocked each other are kept apart
+{
+  const x = sock('/match'), y = sock('/match'); await x.open; await y.open;
+  const n = Date.now() % 1000;
+  x.send({ t: 'search', pid: 'smokebx' + n, name: 'Blocker', hue: 0, av: 1, bn: ['Pest'] });
+  await x.wait(m => m.t === 'state' && m.phase === 'search');
+  y.send({ t: 'search', pid: 'smokeby' + n, name: 'Pest', hue: 40, av: 2 });
+  await sleep(1200);
+  ok(!x.inbox.some(m => m.t === 'state' && m.phase === 'count') && !y.inbox.some(m => m.phase === 'count'), 'match: blocked players not seated together');
+  x.close(); y.close(); await sleep(200);
+}
+
 // social
 {
   const s = sock('/social'); await s.open;
@@ -107,6 +119,25 @@ if (dev) {
   await A.wait(m => m.t === 'note');
   const B2 = sock('/social'); await B2.open; B2.send({ t: 'auth', tok: bb.tok });
   ok(!!(await B2.wait(m => m.t === 'invite' && m.room === 'ZXCVB')), 'invite: held for an offline friend');
+  // block: friendship ends, requests from the blocked player look sent but never arrive, unblock works
+  const C = sock('/social'); await C.open;
+  C.send({ t: 'dev', sub: 'carl' + tag, prof: { name: 'Carl', hue: 100, av: 4 } });
+  const cc = await C.wait(m => m.t === 'authed');
+  B2.send({ t: 'block', aid: aa.me.aid });
+  ok(!!(await B2.wait(m => m.t === 'state' && m.friends.length === 0 && m.blocked.some(x => x.aid === aa.me.aid))), 'block: friendship ended, listed as blocked');
+  A.send({ t: 'add', code: bb.me.code });
+  await A.wait(m => m.t === 'note' && /request sent/.test(m.msg));
+  await sleep(300);
+  ok(!B2.inbox.some(m => m.t === 'state' && m.inReq.length), 'block: blocked player\'s request never arrives');
+  A.send({ t: 'invite', aid: bb.me.aid, room: 'ROOM1' });
+  ok(!!(await A.wait(m => m.t === 'err')), 'block: blocked player can\'t invite');
+  B2.send({ t: 'add', code: aa.me.code });
+  ok(!!(await B2.wait(m => m.t === 'err' && /Unblock/.test(m.msg))), 'block: blocker told to unblock first');
+  B2.send({ t: 'unblock', aid: aa.me.aid });
+  ok(!!(await B2.wait(m => m.t === 'state' && m.blocked.length === 0)), 'block: unblocked');
+  C.send({ t: 'block', code: aa.me.code });
+  ok(!!(await C.wait(m => m.t === 'state' && m.blocked.some(x => x.code === aa.me.code))), 'block: by friend code');
+  C.close();
   A.send({ t: 'delete' });
   ok(!!(await A.wait(m => m.t === 'deleted')), 'acct: deleted');
   ok(!!(await B2.wait(m => m.t === 'state' && m.friends.length === 0)), 'acct: gone from friends list');

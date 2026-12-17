@@ -35,7 +35,7 @@
   const seat = () => S ? S.p.findIndex(p => p.id === myPid) : -1;
   const isHost = () => mode === 'host' || mode === 'local';
   // Quick Play: qp is the search / countdown / joining state shown on the #qp screen; S.qp marks a Quick Play game.
-  const QPC = Object.assign({ countdownSec: 12, tableSize: 4, botLevel: 'medium', dropTakeoverSec: 10 }, (window.DE_CONFIG || {}).quickPlay || {});
+  const QPC = Object.assign({ countdownSec: 12, tableSize: 4, botLevel: 'medium', dropTakeoverSec: 10, botsAfterSec: 20 }, (window.DE_CONFIG || {}).quickPlay || {});
   let qp = null;
 
   // ---------------- sound ----------------
@@ -250,7 +250,10 @@
   const EMO = ['😂', '😮', '😏', '😡', '😭', '👍', '🔥', '🤑', '🙏', '👏'];
   const BOTSAY = ['😂', 'Not so fast!', 'We’ll see about that 😏', 'Good luck!', '👍', 'Nice try!', 'Hmm… 🤔', '🔥', 'My deal now!'];
   const isEmo = t => /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s){1,8}$/u.test(t) && !/^[\d#*\s]+$/.test(t);
-  const CHAT = { log: [], seen: {}, n: Math.floor(Date.now() / 1000), out: [], unread: 0, pops: ls.get('de-chatpop') !== '0', muted: new Set(), blockedNames: new Set(), sent: [] };
+  const CHAT = { log: [], seen: {}, n: Math.floor(Date.now() / 1000), out: [], unread: 0, pops: ls.get('de-chatpop') !== '0', muted: new Set(), blockedNames: new Set(), blockedCodes: new Set(), sent: [] };
+  // Blocks are saved on this device (names, and friend codes of signed-in players), so they last between launches.
+  try { const b = JSON.parse(ls.get('de-blocks') || '{}'); (b.n || []).forEach(n => CHAT.blockedNames.add(n)); (b.c || []).forEach(c => CHAT.blockedCodes.add(c)); } catch (e) { }
+  const saveBlocks = () => ls.set('de-blocks', JSON.stringify({ n: [...CHAT.blockedNames].slice(-200), c: [...CHAT.blockedCodes].slice(-200) }));
   const chatOpen = () => !$('#chat').hidden;
   // ---------------- age assurance (iOS app) ----------------
   // Apple's Declared Age Range API (iOS 26.2+), asked only where the law requires age checks (for example Texas,
@@ -359,16 +362,25 @@
     m.hidden = !open; $('#bMenu').setAttribute('aria-expanded', open);
     if (open) { setChat(false); const f = m.querySelector('button'); if (f && matchMedia('(pointer: fine)').matches) f.focus(); }
   }
-  // Block and report (App Store guideline 1.2). Blocking hides a player's chat on this device for the rest of
-  // this visit, in this room and any other, and they aren't told. Reports go by email to the address in config.js.
-  function isBlocked(pid, name) { return CHAT.muted.has(pid) || (!!name && name !== 'Player' && CHAT.blockedNames.has(name)); }
+  // Block and report (App Store guideline 1.2). Blocking hides a player's chat in every room, is saved on this
+  // device, keeps Quick Play from seating you together again, and (for signed-in players) also blocks friend
+  // requests and invites between you on the server. They aren't told. Reports go by email to the address in config.js.
+  const peerFc = pid => { const p = NET.peers.find(x => x.presence && x.presence.pid === pid); const fc = p && p.presence.fc; return typeof fc === 'string' && /^[A-Z0-9]{6}$/.test(fc) ? fc : ''; };
+  function isBlocked(pid, name) {
+    if (CHAT.muted.has(pid) || (!!name && name !== 'Player' && CHAT.blockedNames.has(name))) return true;
+    const fc = pid && peerFc(pid); return !!fc && CHAT.blockedCodes.has(fc);
+  }
   function setBlocked(P, on) {
-    if (on) { CHAT.muted.add(P.id); CHAT.blockedNames.add(P.n); } else { CHAT.muted.delete(P.id); CHAT.blockedNames.delete(P.n); }
+    const fc = peerFc(P.id);
+    if (on) { CHAT.muted.add(P.id); if (P.n !== 'Player') CHAT.blockedNames.add(P.n); if (fc) CHAT.blockedCodes.add(fc); }
+    else { CHAT.muted.delete(P.id); CHAT.blockedNames.delete(P.n); if (fc) CHAT.blockedCodes.delete(fc); }
+    saveBlocks();
+    if (fc && window.SOCIAL && SOCIAL.signedIn) SOCIAL[on ? 'block' : 'unblock']({ code: fc });
   }
   async function mutePlayers() {
     const others = S ? S.p.filter(P => !P.bot && P.id !== myPid) : [];
     if (!others.length) { toast(mode === 'local' ? 'Bots can’t be blocked or reported, they only say nice things' : 'No other players yet'); return; }
-    const v = await pick({ title: 'Block or report', sub: 'Pick a player. Blocking hides their messages on this device. They aren’t told.', closeLabel: 'Done', buttons: others.map(P => ({ label: P.n, dot: hsl(P.hu), right: isBlocked(P.id, P.n) ? 'Blocked' : '', value: P.id })) });
+    const v = await pick({ title: 'Block or report', sub: 'Pick a player. Blocking hides their messages, and Quick Play won’t seat you together again. They aren’t told.', closeLabel: 'Done', buttons: others.map(P => ({ label: P.n, dot: hsl(P.hu), right: isBlocked(P.id, P.n) ? 'Blocked' : '', value: P.id })) });
     if (!v) return;
     const P = S.p.find(x => x.id === v); if (!P) return;
     const was = isBlocked(P.id, P.n);
@@ -863,6 +875,12 @@
     if (m) { $('#iCode').value = m[1].toUpperCase(); const j = $('#joinHint'); j.style.display = ''; j.textContent = 'You’re invited to room ' + m[1].toUpperCase() + '. Press Join to hop in.'; }
     $('#bQuick').onclick = () => startQuickPlay();
     $('#bQpCancel').onclick = () => leave();
+    // Searching alone for a while: offer a game with bots now instead of waiting for another player.
+    $('#bQpBots').onclick = () => {
+      if (!qp || qp.phase !== 'search' || mode !== 'qp') return;
+      if (qp.h) qp.h.cancel(); qp = null;
+      startPractice(Math.max(1, QPC.tableSize - 1), DE.botLevel({ bot: 1, lv: QPC.botLevel }));
+    };
     $('#bCreate').onclick = async () => {
       if (!await agreeTerms()) return;
       saveName(); code = genCode(); mode = 'host';
@@ -876,13 +894,7 @@
       joinRoom(c);
     };
     $('#iCode').onkeydown = e => { if (e.key === 'Enter') $('#bJoin').click(); };
-    $('#bBots').onclick = () => {
-      saveName(); mode = 'local'; code = 'PRACTICE';
-      S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv);
-      const names = DE.shuffle(BOTS.slice()); const hues = DE.shuffle(HUES.filter(h => h !== myHue));
-      for (let i = 0; i < botN; i++) DE.addPlayer(S, 'bot' + i, names[i], hues[i], 1, null, botLv);
-      lastLogN = 0; prevHand = new Set(); DE.start(S); commit();
-    };
+    $('#bBots').onclick = () => startPractice(botN, botLv);
     $('#bAddBot').onclick = () => { if (mode !== 'host' || !S) return; const used = S.p.map(p => p.n); const nm = BOTS.find(n => !used.includes(n)) || 'Bot'; const hu = HUES.find(h => !S.p.some(p => p.hu === h)) || 0; DE.addPlayer(S, 'bot' + rid(5), nm, hu, 1, null, botLv); commit(); };
     $('#bInvFr').onclick = () => { SND.play('tap'); inviteSheet(); };
     $('#lPlayers').onclick = e => {
@@ -1009,10 +1021,12 @@
     const online = fr.filter(f => f.on).length;
     let h = `<div class="fr-card"><div class="fr-code"><div><small>Your friend code</small><b>${fmtCode(st.me.code)}</b></div><button class="ghost" data-fa="share">Share</button></div>
       <div class="fr-add"><input id="frCode" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Friend’s code" aria-label="Friend’s code" value="${esc(keep)}"><button class="gold" data-fa="add">Add</button></div></div>`;
-    if (st.inReq.length) h += `<p class="fr-h">Friend requests</p><ul class="fr-list">${st.inReq.map(r => `<li class="req"><span class="fr-av"><img alt="" src="${avImg(r.av)}" style="border-color:${hsl(r.hue)}"></span><span class="fr-nm"><b>${esc(r.name)}</b><small>Wants to be friends</small></span><button class="gold" data-fa="accept" data-aid="${esc(r.aid)}">Accept</button><button class="x" data-fa="decline" data-aid="${esc(r.aid)}" aria-label="Decline ${esc(r.name)}">&times;</button></li>`).join('')}</ul>`;
+    if (st.inReq.length) h += `<p class="fr-h">Friend requests</p><ul class="fr-list">${st.inReq.map(r => `<li class="req"><span class="fr-av"><img alt="" src="${avImg(r.av)}" style="border-color:${hsl(r.hue)}"></span><span class="fr-nm"><b>${esc(r.name)}</b><small>Wants to be friends</small></span><button class="gold" data-fa="accept" data-aid="${esc(r.aid)}">Accept</button><button class="x" data-fa="decline" data-aid="${esc(r.aid)}" data-n="${esc(r.name)}" aria-label="Decline ${esc(r.name)}">&times;</button></li>`).join('')}</ul>`;
     h += `<p class="fr-h">Friends${fr.length ? `<span>${online} online</span>` : ''}</p>`;
     h += fr.length ? `<ul class="fr-list">${fr.map(friendRow).join('')}</ul>` : '<p class="fr-empty">No friends yet. Share your code, or tap + Friend next to a player in a room.</p>';
     if (st.outReq.length) h += `<p class="fr-h">Requests you sent</p><ul class="fr-list">${st.outReq.map(r => `<li><span class="fr-av"><img alt="" src="${avImg(r.av)}" style="border-color:${hsl(r.hue)}"></span><span class="fr-nm"><b>${esc(r.name)}</b><small>Waiting for them to accept</small></span><button class="ghost" data-fa="cancel" data-aid="${esc(r.aid)}">Cancel</button></li>`).join('')}</ul>`;
+    const bl = st.blocked || [];
+    if (bl.length) h += `<p class="fr-h">Blocked</p><ul class="fr-list">${bl.map(r => `<li><span class="fr-av"><img alt="" src="${avImg(r.av)}" style="border-color:${hsl(r.hue)}"></span><span class="fr-nm"><b>${esc(r.name)}</b><small>Can’t send you requests or invites</small></span><button class="ghost" data-fa="unblock" data-aid="${esc(r.aid)}" data-n="${esc(r.name)}">Unblock</button></li>`).join('')}</ul>`;
     h += `<div class="fr-foot"><span>Signed in with Apple</span><button data-fa="out">Sign out</button><button class="del" data-fa="del">Delete account</button></div>`;
     if (SOCIAL.conn !== 'on') h += '<p class="fr-conn">Reconnecting…</p>';
     const foc = document.activeElement && document.activeElement.id === 'frCode';
@@ -1028,14 +1042,20 @@
     else if (a === 'add') { const i = $('#frCode'); const c = (i.value || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length !== 6) { toast('Friend codes have 6 letters and numbers', 'err'); i.focus(); return; } SOCIAL.add(c); i.value = ''; }
     else if (a === 'share') { const c = SOCIAL.me.code; shareText('Add me as a friend in Deal Estate! My friend code is ' + c + ((window.DE_CONFIG || {}).appStoreUrl ? '\n' + DE_CONFIG.appStoreUrl : ''), 'Friend code copied', 'Your friend code: ' + c); }
     else if (a === 'accept') SOCIAL.accept(aid);
-    else if (a === 'decline') SOCIAL.decline(aid);
+    else if (a === 'decline') {
+      const v = await pick({ title: b.dataset.n || 'Friend request', sub: 'Blocking stops their requests and invites. They aren’t told.', buttons: [{ label: 'Decline', cls: 'pri', value: 'd' }, { label: 'Decline and block', value: 'b' }] });
+      if (v === 'd') SOCIAL.decline(aid);
+      else if (v === 'b') { SOCIAL.block({ aid }); toast((b.dataset.n || 'Player') + ' blocked'); }
+    }
+    else if (a === 'unblock') { const r = ((SOCIAL.state && SOCIAL.state.blocked) || []).find(x => x.aid === aid); if (r && r.code) { CHAT.blockedCodes.delete(r.code); saveBlocks(); } SOCIAL.unblock({ aid }); toast((b.dataset.n || 'Player') + ' unblocked'); }
     else if (a === 'cancel') SOCIAL.cancel(aid);
     else if (a === 'join') joinRoom(b.dataset.room, 'You’ll join ' + b.dataset.n + '’s room.');
     else if (a === 'inv') { if (inMyLobby()) { SOCIAL.invite(aid, code); sentInv.add(aid + ':' + code); renderFriends(); } }
     else if (a === 'more') {
       const f = friendOf(aid); if (!f) return;
-      const v = await pick({ title: f.name, sub: stText(f), buttons: [{ label: 'Remove friend', cls: 'pri', value: 'rm' }] });
+      const v = await pick({ title: f.name, sub: stText(f), buttons: [{ label: 'Remove friend', cls: 'pri', value: 'rm' }, { label: 'Block', value: 'bl' }] });
       if (v === 'rm') { SOCIAL.remove(aid); toast(f.name + ' was removed from your friends'); }
+      if (v === 'bl') { SOCIAL.block({ aid }); toast(f.name + ' blocked. They can’t send you requests or invites'); }
     }
     else if (a === 'out') SOCIAL.signOut();
     else if (a === 'del') {
@@ -1081,6 +1101,9 @@
   function setupSocial() {
     if (!window.SOCIAL || !SOCIAL.available) return;
     SOCIAL.on('change', () => {
+      // players blocked from the Friends tab (or another device) are kept out of Quick Play and chat here too
+      const bl = SOCIAL.state && SOCIAL.state.blocked;
+      if (bl) { let ch = false; bl.forEach(r => { if (r.code && !CHAT.blockedCodes.has(r.code)) { CHAT.blockedCodes.add(r.code); ch = true; } }); if (ch) saveBlocks(); }
       socialBadge(); renderFriends();
       if (sheetKind === 'friends' && sheetRes) inviteSheet();
       if (NET.nr) { const fc = myFc(); if (fc !== NET.fcSent) { NET.fcSent = fc; setPres({ fc }); } }
@@ -1102,13 +1125,22 @@
     socialBadge();
   }
 
+  // Offline game against bots (the Practice card, or "Play with bots now" from a Quick Play search).
+  function startPractice(n, lv) {
+    saveName(); mode = 'local'; code = 'PRACTICE';
+    S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv);
+    const names = DE.shuffle(BOTS.slice()); const hues = DE.shuffle(HUES.filter(h => h !== myHue));
+    for (let i = 0; i < n; i++) DE.addPlayer(S, 'bot' + i, names[i], hues[i], 1, null, lv);
+    lastLogN = 0; prevHand = new Set(); DE.start(S); commit();
+  }
+
   // ---------------- quick play ----------------
   function startQuickPlay(note) {
     if (!NET.room) { toast('Online play isn\u2019t ready yet. Check your connection.', 'err'); return; }
     saveName(); mode = 'qp'; S = null; code = null;
     qp = { phase: 'search', players: [], endsAt: 0, t0: Date.now(), note: note || '' };
     const q = qp;
-    q.h = MATCH.search(NET.room, { pid: myPid, name: myName, hue: myHue, av: myAv }, {
+    q.h = MATCH.search(NET.room, { pid: myPid, name: myName, hue: myHue, av: myAv, fc: myFc() || '', bn: [...CHAT.blockedNames], bc: [...CHAT.blockedCodes] }, {
       onUpdate(u) { if (qp !== q) return; const fresh = u.phase === 'count' && q.phase === 'count' && u.endsAt > q.endsAt + 1500; q.phase = u.phase; q.players = u.players; q.endsAt = u.endsAt || 0; if (u.phase === 'count') q.note = ''; if (fresh) SND.play('turn'); else if (u.phase === 'count') SND.play('tap'); render(); },
       onMatch(m) { if (qp !== q) return; q.h = null; qpJoin(q, m); },
       onError(e) { if (qp !== q) return; q.note = e + '. Retrying\u2026'; render(); setTimeout(() => { if (qp === q && mode === 'qp') startQuickPlay(); }, 3000); },
@@ -1174,10 +1206,13 @@
     }
     $('#qpNum').textContent = num; $('#qpMsg').textContent = msg; $('#qpNote').textContent = note;
     const rows = players.map(p => `<li><img class="avi" alt="" src="${avImg(p.av)}" style="border-color:${hsl(p.hue)}"><span>${esc(cleanName(p.name))}</span>${p.pid === myPid ? '<span class="tagx">you</span>' : ''}${p.bot ? '<span class="tagx">bot</span>' : ''}</li>`);
-    const empty = Math.max(0, QPC.tableSize - players.length);
+    // once "Play with bots now" shows, drop the empty seat rows so Cancel stays on screen on small iPhones
+    const offerBots = q.phase === 'search' && mode === 'qp' && Date.now() - (q.t0 || Date.now()) >= QPC.botsAfterSec * 1000;
+    const empty = offerBots ? 0 : Math.max(0, QPC.tableSize - players.length);
     for (let i = 0; i < empty; i++) rows.push(`<li class="empty"><i class="avi" style="display:block"></i><span>${q.phase === 'count' || q.phase === 'join' ? 'Bot (if no one joins)' : 'Searching\u2026'}</span></li>`);
     $('#qpPlayers').innerHTML = rows.join('');
     $('#bQpCancel').style.display = q.phase === 'join' ? 'none' : '';
+    $('#bQpBots').hidden = !offerBots;
   }
   // the searching timer ticks once a second
   setInterval(() => { if (qp && qp.phase === 'search' && mode === 'qp') renderQp(); }, 1000);
