@@ -23,7 +23,7 @@
   const CFG = (window.DE_CONFIG && window.DE_CONFIG.quickPlay) || {};
   const COUNT_MS = Math.min(15, Math.max(5, CFG.countdownSec || 12)) * 1000;
   const TABLE = Math.min(5, Math.max(2, CFG.tableSize || 4));
-  const LOBBY = 'de-quickplay-v1';
+  const LOBBY = (window.DE_CONFIG || {}).lab ? 'de-lab-quickplay-v1' : 'de-quickplay-v1';
   const genCode = () => { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 6; i++) s += a[Math.random() * a.length | 0]; return s; };
   const cmp = (a, b) => (a.t - b.t) || (a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0);
   const prof = q => ({ pid: q.pid, name: q.name, hue: q.hue, av: q.av });
@@ -120,7 +120,8 @@
     return { cancel() { if (done) return; done = true; stop(); } };
   }
 
-  const cloud = !!(window.DE_CONFIG && window.DE_CONFIG.server) && !!window.__cloud;
+  // The lab build (config.js -> lab) keeps its Quick Play queue apart from the live game's: it matches in a room of its own.
+  const cloud = !!(window.DE_CONFIG && window.DE_CONFIG.server) && !!window.__cloud && !window.DE_CONFIG.lab;
   window.MATCH = {
     COUNT_MS, TABLE,
     backend: cloud ? 'cloud' : 'relay',

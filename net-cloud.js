@@ -16,7 +16,7 @@
   const unb64 = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
   async function deriveRoom(name) {
     const base = await crypto.subtle.importKey('raw', TE.encode(name), 'PBKDF2', false, ['deriveBits']);
-    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: TE.encode('dealestate/v4/room'), iterations: 150000, hash: 'SHA-256' }, base, 384));
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: TE.encode((CFG.lab ? 'dealestate-lab/' : 'dealestate/') + 'v4/room'), iterations: 150000, hash: 'SHA-256' }, base, 384));
     const key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
     return { key, id: Array.from(bits.slice(32, 48), b => b.toString(16).padStart(2, '0')).join('') };
   }

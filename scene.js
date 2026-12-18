@@ -145,7 +145,7 @@
     st = S; lobby = !S || S.ph === 'lobby';
     if (!S || !S.p.length) { N = 2; me = 0; }
     else { N = S.p.length; me = myIdx >= 0 ? myIdx : 0; }
-    const tgt = new Array(106);
+    const tgt = new Array(D.length);
     const deckBase = V3(-1.1, 0, 0), discBase = V3(1.1, 0, 0);
     const cy = qFor(0, false);
     const deck = S && S.ph !== 'lobby' ? S.deck : D.map(d => d.id);

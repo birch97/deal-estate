@@ -43,9 +43,16 @@
     house: { n: 'House', v: 3, d: 'Add to a complete set. Rent +$3M. Not on Transit or Utilities.' },
     hotel: { n: 'Hotel', v: 4, d: 'Add to a complete set that has a House. Rent +$4M.' },
     dbl: { n: 'Double Rent', v: 1, d: 'Play with a Rent card to double the rent. Counts as a play.' },
+    // Test cards (not in the classic deck)
+    pick: { n: 'Pickpocket', v: 3, d: 'Take one random card from the hand of a player you choose.' },
+    hswap: { n: 'Hand Swap', v: 5, d: 'Swap your whole hand with the hand of a player you choose.' },
+    skip: { n: 'Skip', v: 4, d: 'The next player loses their next turn. They can Nope it.' },
+    rev: { n: 'Reverse', v: 1, d: 'Turn order flips direction. Needs 3 or more players.' },
   };
 
   // ---------- deck ----------
+  // The classic 106: 20 money, 28 properties, 11 property wilds, 13 rent (3 any-color + 2 of each two-color pair)
+  // and 34 actions. The four test cards (Pickpocket, Hand Swap, Skip, Reverse) add 9 more, for 115.
   const D = [];
   function add(n, o) { for (let i = 0; i < n; i++) D.push(Object.assign({ id: D.length }, o)); }
   [[1, 6], [2, 5], [3, 3], [4, 3], [5, 2], [10, 1]].forEach(([v, n]) => add(n, { t: 'm', v }));
@@ -53,11 +60,14 @@
   [[['db', 'gr'], 4], [['gr', 'rr'], 4], [['ut', 'rr'], 2], [['lb', 'rr'], 4], [['lb', 'br'], 1], [['pk', 'or'], 2], [['pk', 'or'], 2], [['rd', 'ye'], 3], [['rd', 'ye'], 3]]
     .forEach(([cs, v]) => add(1, { t: 'w', cs, v }));
   add(2, { t: 'w', cs: CK.slice(), v: 0, multi: 1 });
-  add(2, { t: 'r', cs: CK.slice(), v: 3, multi: 1 });
+  add(3, { t: 'r', cs: CK.slice(), v: 3, multi: 1 });
   [['gr', 'db'], ['rd', 'ye'], ['pk', 'or'], ['lb', 'br'], ['rr', 'ut']].forEach(cs => add(2, { t: 'r', cs, v: 1 }));
-  [['brk', 2], ['no', 3], ['sly', 3], ['swap', 4], ['debt', 3], ['bday', 3], ['go', 10], ['house', 3], ['hotel', 2], ['dbl', 2]]
+  [['brk', 2], ['no', 3], ['sly', 3], ['swap', 3], ['debt', 3], ['bday', 3], ['go', 10], ['house', 3], ['hotel', 2], ['dbl', 2],
+    ['pick', 3], ['hswap', 2], ['skip', 2], ['rev', 2]]
     .forEach(([a, n]) => add(n, { t: 'a', a, v: ACT[a].v }));
-  if (D.length !== 106) throw new Error('deck size ' + D.length);
+  const CLASSIC = 106;
+  if (D.length !== CLASSIC + 9) throw new Error('deck size ' + D.length);
+  const COPIES = a => D.filter(d => d.t === 'a' && d.a === a).length;
 
   function cardName(id) {
     const d = D[id];
@@ -147,7 +157,7 @@
 
   // ---------- state ----------
   function newGame(code, host) {
-    return { v: 1, code, ph: 'lobby', p: [], deck: [], disc: [], turn: 0, plays: 0, pend: null, log: [], ln: 0, win: -1, ack: {}, host };
+    return { v: 1, code, ph: 'lobby', p: [], deck: [], disc: [], turn: 0, dir: 1, skips: {}, plays: 0, pend: null, log: [], ln: 0, win: -1, ack: {}, host };
   }
   const NAV = 5;
   function freeAvatar(S, want, skip) {
@@ -182,7 +192,7 @@
     if (S.p.length < 2) return 'Need at least 2 players';
     S.p.forEach(p => { p.h = []; p.b = []; p.s = []; });
     S.deck = shuffle(D.map(d => d.id)); S.disc = []; S.pend = null; S.win = -1; S.plays = 0;
-    S.ph = 'roll'; S.turn = 0;
+    S.ph = 'roll'; S.turn = 0; S.dir = 1; S.skips = {};
     S.roll = { need: S.p.map((_, i) => i), r: {}, round: 1, tie: [] };
     log(S, 'New game! Roll the die to see who goes first', -1, 'start');
     return null;
@@ -229,7 +239,7 @@
     after.forEach(c => { if (!before.includes(c)) log(S, S.p[pi].n + ' completes the ' + COL[c].n + ' set!', pi, 'set', c); });
   }
 
-  const PEND_WORD = { pay: 'pay', sly: 'Swipe', swap: 'Swap', brk: 'Hostile Takeover' };
+  const PEND_WORD = { pay: 'pay', sly: 'Swipe', swap: 'Swap', brk: 'Hostile Takeover', pick: 'Pickpocket', hswap: 'Hand Swap', skip: 'Skip' };
 
   // ---------- actions ----------
   // returns error string or null; mutates S
@@ -273,10 +283,17 @@
       ds.forEach(id => { P.h.splice(P.h.indexOf(id), 1); S.disc.push(id); });
       log(S, P.n + ' discards ' + over, pi, 'disc');
     }
-    S.turn = (S.turn + 1) % S.p.length;
+    S.turn = nextSeat(S, S.turn);
+    // Skip cards: a skipped player's turn passes straight on. With 2 players that means you go again.
+    for (let guard = 0; S.skips && S.skips[S.turn] > 0 && guard < 20; guard++) {
+      S.skips[S.turn]--; log(S, S.p[S.turn].n + ' is skipped!', S.turn, 'skipped');
+      S.turn = nextSeat(S, S.turn);
+    }
     beginTurn(S);
     return null;
   }
+  // the seat after `i` in the current direction of play
+  function nextSeat(S, i) { const n = S.p.length, d = S.dir === -1 ? -1 : 1; return ((i + d) % n + n) % n; }
 
   function play(S, pi, m) {
     const P = S.p[pi]; const id = m.id | 0; const d = D[id];
@@ -367,6 +384,34 @@
       log(S, P.n + ' attempts a Hostile Takeover of ' + T.n + '’s ' + COL[s.c].n + ' set!', pi, 'brk');
       return null;
     }
+    if (a === 'pick') {
+      if (!validTarget()) return 'Pick a player';
+      if (!T.h.length) return T.n + ' has no cards in hand';
+      discard(); S.plays++;
+      S.pend = { k: 'pick', by: pi, card: id, tg: [{ p: tp, n: 0, turn: 't', done: 0 }] };
+      log(S, P.n + ' tries to pickpocket ' + T.n, pi, 'pick');
+      return null;
+    }
+    if (a === 'hswap') {
+      if (!validTarget()) return 'Pick a player';
+      discard(); S.plays++;
+      S.pend = { k: 'hswap', by: pi, card: id, tg: [{ p: tp, n: 0, turn: 't', done: 0 }] };
+      log(S, P.n + ' wants to swap hands with ' + T.n + '!', pi, 'hswap');
+      return null;
+    }
+    if (a === 'skip') {
+      const nx = nextSeat(S, pi);
+      discard(); S.plays++;
+      S.pend = { k: 'skip', by: pi, card: id, tg: [{ p: nx, n: 0, turn: 't', done: 0 }] };
+      log(S, P.n + ' plays Skip on ' + S.p[nx].n, pi, 'skip');
+      return null;
+    }
+    if (a === 'rev') {
+      if (S.p.length < 3) return 'Reverse does nothing with 2 players. You can bank it.';
+      discard(); S.plays++; S.dir = S.dir === -1 ? 1 : -1;
+      log(S, P.n + ' reverses the turn order! ' + S.p[nextSeat(S, pi)].n + ' is up next', pi, 'rev');
+      return null;
+    }
     return 'Unknown card';
   }
 
@@ -446,6 +491,31 @@
       log(S, A.n + ' takes over ' + T.n + '’s ' + COL[s.c].n + ' set!', pd.by, 'stole');
       return null;
     }
+    if (pd.k === 'pick') {
+      if (!T.h.length) { log(S, 'The Pickpocket comes up empty', t.p, 'cancel'); return null; }
+      if (S._sim) {
+        // a simulation can't know which card it would get: the thief gains one unknown card
+        T.h.splice(Math.floor(Math.random() * T.h.length), 1); A.hx = (A.hx || 0) + 1; return null;
+      }
+      const id = T.h.splice(Math.floor(Math.random() * T.h.length), 1)[0]; A.h.push(id);
+      log(S, A.n + ' pickpockets a card from ' + T.n, pd.by, 'picked', { c: id, t: t.p });
+      return null;
+    }
+    if (pd.k === 'hswap') {
+      if (S._sim) {
+        // in a simulation both players end up holding cards the evaluator can't see
+        const a = A.h.length + (A.hx || 0), b = T.h.length + (T.hx || 0);
+        A.h = []; T.h = []; A.hx = b; T.hx = a; return null;
+      }
+      const h = A.h; A.h = T.h; T.h = h;
+      log(S, A.n + ' and ' + T.n + ' swap hands!', pd.by, 'hswapped', t.p);
+      return null;
+    }
+    if (pd.k === 'skip') {
+      S.skips = S.skips || {}; S.skips[t.p] = (S.skips[t.p] || 0) + 1;
+      log(S, T.n + ' will lose their next turn', t.p, 'skipset');
+      return null;
+    }
     return 'Bad pending';
   }
 
@@ -484,11 +554,11 @@
       const w = waiting(S).find(x => x.who === pi); if (!w) return null;
       const pd = S.pend, t = w.t;
       if (t.turn === 't') {
-        const big = pd.k === 'brk' || pd.k === 'sly' || pd.k === 'swap' || (t.amt >= 4 && assetTotal(P) > 0);
+        const big = pd.k === 'brk' || pd.k === 'sly' || pd.k === 'swap' || pd.k === 'hswap' || (pd.k === 'skip' && fullColors(P).length >= 2) || (t.amt >= 4 && assetTotal(P) > 0);
         if (hasNo(P) && big) return { k: 'no', tgi: w.tgi };
         return { k: 'ok', tgi: w.tgi, pay: pd.k === 'pay' ? choosePay(S, pi, t.amt) : [] };
       }
-      const worth = pd.k === 'brk' || (pd.k === 'pay' && t.amt >= 4);
+      const worth = pd.k === 'brk' || pd.k === 'hswap' || (pd.k === 'pay' && t.amt >= 4);
       if (hasNo(P) && worth) return { k: 'no', tgi: w.tgi };
       return { k: 'ok', tgi: w.tgi };
     }
@@ -505,6 +575,11 @@
         let best = null, bv = -1;
         opp.forEach(i => S.p[i].s.forEach((s, si) => { if (isFull(s)) { const v = COL[s.c].r[COL[s.c].sz - 1] + (s.h != null ? 3 : 0) + (s.t != null ? 4 : 0) + (fullColors(P).includes(s.c) ? -6 : 0); if (v > bv) { bv = v; best = { tp: i, si }; } } }));
         if (best) return { k: 'play', id: act('brk')[0], tp: best.tp, si: best.si };
+      }
+      // 2b hand swap: trade a thin hand for a fat one
+      if (act('hswap').length) {
+        const mine = hand.length - 1, tp = opp.slice().sort((a, b) => S.p[b].h.length - S.p[a].h.length)[0];
+        if (tp != null && S.p[tp].h.length >= mine + 3) return { k: 'play', id: act('hswap')[0], tp };
       }
       // 3 properties
       const pr = of(d => d.t === 'p');
@@ -526,6 +601,11 @@
         let best = null, bv = -1;
         opp.forEach(i => S.p[i].s.forEach(s => { if (!isFull(s)) s.k.forEach(id => { const mine = P.s.some(x => x.c === s.c && !isFull(x)); const v = D[id].v + (mine ? 5 : 0); if (v > bv) { bv = v; best = { tp: i, tc: id }; } }); }));
         if (best) return { k: 'play', id: act('sly')[0], tp: best.tp, tc: best.tc };
+      }
+      // 5b pickpocket whoever holds the most cards
+      if (act('pick').length) {
+        const tp = opp.filter(i => S.p[i].h.length).sort((a, b) => S.p[b].h.length - S.p[a].h.length)[0];
+        if (tp != null) return { k: 'play', id: act('pick')[0], tp };
       }
       // 6 rent
       const rents = of(d => d.t === 'r');
@@ -553,11 +633,17 @@
         }); }));
         if (best) return { k: 'play', id: act('swap')[0], tp: best.tp, tc: best.tc, mc: best.mc };
       }
+      // 8b skip the next player when they are close to winning; reverse to dodge a leader sitting next to me
+      if (act('skip').length && (fullColors(S.p[nextSeat(S, pi)]).length >= 2 || S.p.length === 2)) return { k: 'play', id: act('skip')[0] };
+      if (act('rev').length && S.p.length > 2) {
+        const n = S.p.length, d = S.dir === -1 ? -1 : 1, after = S.p[((pi + d) % n + n) % n], before = S.p[((pi - d) % n + n) % n];
+        if (fullColors(after).length > fullColors(before).length) return { k: 'play', id: act('rev')[0] };
+      }
       // 9 bank
       const money = of(d => d.t === 'm').sort((a, b) => D[b].v - D[a].v);
       if (money.length) return { k: 'play', id: money[0], as: 'bank' };
       if (bankTotal(P) < 6) {
-        const junk = of(d => (d.t === 'r') || (d.t === 'a' && !['no', 'brk'].includes(d.a))).sort((a, b) => D[b].v - D[a].v);
+        const junk = of(d => (d.t === 'r') || (d.t === 'a' && !['no', 'brk', 'hswap'].includes(d.a))).sort((a, b) => D[b].v - D[a].v);
         if (junk.length) return { k: 'play', id: junk[0], as: 'bank' };
       }
     }
@@ -565,7 +651,7 @@
     const disc = over > 0 ? P.h.slice().sort((a, b) => keepScore(a) - keepScore(b)).slice(0, over) : [];
     return { k: 'end', disc };
   }
-  function keepScore(id) { const d = D[id]; if (d.t === 'p' || d.t === 'w') return 50 + d.v; if (d.t === 'a' && (d.a === 'no' || d.a === 'brk')) return 60; return d.v; }
+  function keepScore(id) { const d = D[id]; if (d.t === 'p' || d.t === 'w') return 50 + d.v; if (d.t === 'a' && (d.a === 'no' || d.a === 'brk' || d.a === 'hswap')) return 60; return d.v; }
 
   // ---------- Medium and Hard bots ----------
   // Both score whole positions instead of following a fixed card order. They only use what a person at the
@@ -589,7 +675,8 @@
     return Object.assign({}, S, {
       p: S.p.map(P => Object.assign({}, P, { h: P.h.slice(), b: P.b.slice(), s: P.s.map(s => ({ c: s.c, k: s.k.slice(), h: s.h, t: s.t })) })),
       deck: [], disc: [], log: [], roll: null, ack: {},
-      pend: S.pend ? JSON.parse(JSON.stringify(S.pend)) : null, _adj: S._adj || 0,
+      pend: S.pend ? JSON.parse(JSON.stringify(S.pend)) : null, _adj: S._adj || 0, _sim: 1,
+      skips: Object.assign({}, S.skips || {}),
     });
   }
   // a scratch copy of one player's table, for what-if checks
@@ -603,9 +690,9 @@
     const seen = S.disc.concat(P.h);
     return {
       pool: Math.max(1, pool),
-      nopes: Math.max(0, 3 - countIn(seen, isA('no'))),
-      steals: Math.max(0, 7 - countIn(seen, d => d.t === 'a' && (d.a === 'sly' || d.a === 'swap'))),
-      takeovers: Math.max(0, 2 - countIn(seen, isA('brk'))),
+      nopes: Math.max(0, COPIES('no') - countIn(seen, isA('no'))),
+      steals: Math.max(0, COPIES('sly') + COPIES('swap') - countIn(seen, d => d.t === 'a' && (d.a === 'sly' || d.a === 'swap'))),
+      takeovers: Math.max(0, COPIES('brk') - countIn(seen, isA('brk'))),
     };
   }
   // chance that a player holding n hidden cards has at least one of k copies in a pool of size N
@@ -650,6 +737,9 @@
       case 'sly': return 3; case 'swap': return 2.4; case 'debt': return 2.6;
       case 'bday': return 0.8 + 0.6 * nOpp; case 'go': return 2.2; case 'dbl': return 1.2;
       case 'house': case 'hotel': return P.s.some(s => isFull(s) && !NOBUILD[s.c]) ? 2.2 : 1;
+      case 'pick': return S.p.some((Q, i) => i !== pi && Q.h.length) ? 2.6 : 1.4;
+      case 'hswap': { let most = 0; S.p.forEach((Q, i) => { if (i !== pi) most = Math.max(most, Q.h.length); }); return 1.5 + Math.max(0, most - P.h.length) * 0.9; }
+      case 'skip': return 2.8; case 'rev': return S.p.length > 2 ? 1 : 0.5;
     }
     return d.v * 0.5;
   }
@@ -660,8 +750,17 @@
     let mine = tableScore(P, cfg.risk ? ctx.risk : 0) + bankVal(bankTotal(P), cfg.shield);
     const hv = P.h.map(id => handCardVal(S, me, id, ctx)).sort((a, b) => b - a);
     hv.slice(0, 7).forEach(v => { mine += v; });
+    // cards a simulation knows are in hand but not which (Pickpocket, Hand Swap), at the value of an average draw
+    if (P.hx) mine += Math.min(P.hx, Math.max(0, 7 - Math.min(7, hv.length))) * 2.2;
+    const sk = S.skips || {};
+    if (sk[me] > 0) mine -= 9 * sk[me];
     const opp = [];
-    S.p.forEach((Q, i) => { if (i !== me) opp.push(tableScore(Q, 0) + bankVal(bankTotal(Q), 8) * 0.6 + Q.h.length * 1.1); });
+    S.p.forEach((Q, i) => {
+      if (i === me) return;
+      let v = tableScore(Q, 0) + bankVal(bankTotal(Q), 8) * 0.6 + (Q.h.length + (Q.hx || 0)) * 1.1;
+      if (sk[i] > 0) v -= (6 + 0.12 * v) * sk[i]; // a lost turn hurts more the closer they are to winning
+      opp.push(v);
+    });
     let lead = 0, sum = 0; opp.forEach(v => { lead = Math.max(lead, v); sum += v; });
     const rest = opp.length > 1 ? (sum - lead) / (opp.length - 1) : 0;
     return mine - cfg.lead * lead - cfg.rest * rest + (S._adj || 0);
@@ -704,6 +803,10 @@
         });
         else if (d.a === 'debt') opp.forEach(tp => { if (assetTotal(S.p[tp]) > 0) push(key + tp, { k: 'play', id, tp }); });
         else if (d.a === 'bday') { if (opp.some(i => assetTotal(S.p[i]) > 0)) push(key, { k: 'play', id }); }
+        else if (d.a === 'pick') opp.forEach(tp => { if (S.p[tp].h.length) push(key + tp, { k: 'play', id, tp }); });
+        else if (d.a === 'hswap') opp.forEach(tp => push(key + tp, { k: 'play', id, tp }));
+        else if (d.a === 'skip') push(key, { k: 'play', id });
+        else if (d.a === 'rev') { if (S.p.length > 2) push(key, { k: 'play', id }); }
         else if (d.a === 'brk') opp.forEach(tp => S.p[tp].s.forEach((s, si) => { if (isFull(s)) push(key + tp + '/' + si, { k: 'play', id, tp, si }); }));
         else if (d.a === 'sly') opp.forEach(tp => S.p[tp].s.forEach(s => { if (!isFull(s)) s.k.forEach(tc => push(key + tc, { k: 'play', id, tp, tc })); }));
         else if (d.a === 'swap') {
@@ -740,6 +843,11 @@
     const c = simClone(S);
     if (apply(c, pi, m)) return null;
     if (m.k === 'play' && D[m.id].t === 'a' && D[m.id].a === 'go') c._adj += 4.4 + (S.plays === 0 ? 0.4 : 0); // two unseen cards
+    if (m.k === 'play' && D[m.id].t === 'a' && D[m.id].a === 'rev') {
+      // Reverse: worth it when the player who would go next is more of a threat than the one behind me
+      const n = S.p.length, d = S.dir === -1 ? -1 : 1, nxt = S.p[((pi + d) % n + n) % n], prv = S.p[((pi - d) % n + n) % n];
+      c._adj += (tableScore(nxt, 0) - tableScore(prv, 0)) * 0.12 - 0.6;
+    }
     if (c.pend) {
       const tg = c.pend.tg.map(t => t.p);
       let p = 0;
@@ -863,6 +971,6 @@
   }
 
   const API = { COL, CK, ACT, D, NOBUILD, cardName, shuffle, isFull, fullColors, bankTotal, setOf, inFullSet, rentFor, payables, assetTotal, normalize,
-    newGame, addPlayer, freeAvatar, NAV, start, apply, waiting, rollWaiting, botMove, choosePay, PEND_WORD, LV, botLevel, easyMove, _CFG: CFG };
+    newGame, addPlayer, freeAvatar, NAV, start, apply, waiting, rollWaiting, botMove, nextSeat, CLASSIC, choosePay, PEND_WORD, LV, botLevel, easyMove, _CFG: CFG };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.DE = API;
 })(typeof window !== 'undefined' ? window : globalThis);
