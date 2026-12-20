@@ -181,17 +181,6 @@
     }
     hudIn.wantTop = clamp(top, 0, vh * 0.2); hudIn.wantBot = clamp(bot, 0, vh * 0.4);
   }
-  // Would this seat's avatar stand between the camera and what it's looking at?
-  const _p = V3(0, 0, 0);
-  function blocksView(i, hidden) {
-    const m = hidden ? 0.15 : 0, base = local(i, 0, AVR);
-    if (cam.position.distanceToSquared(base) > cam.position.distanceToSquared(camS.tg)) return false;
-    for (const y of [-1.4, 0.2, 1.5]) {
-      _p.set(base.x, y, base.z).project(cam);
-      if (_p.z < 1 && Math.abs(_p.x) < 1.1 + m && _p.y < 0.45 + m && _p.y > -1.25) return true;
-    }
-    return false;
-  }
   const qFor = (yaw, up, tilt) => { const q = new T.Quaternion().setFromAxisAngle(V3(0, 1, 0), yaw); const qx = new T.Quaternion().setFromAxisAngle(V3(1, 0, 0), up ? -Math.PI / 2 + (tilt || 0) : Math.PI / 2 - (tilt || 0)); return q.multiply(qx); };
 
   // seat math
@@ -388,13 +377,11 @@
     stepDice(t, dt);
     Object.keys(avs).forEach(k => {
       const i = +k, A = avs[k];
-      // step aside only when actually in the way on screen, with a little slack so it doesn't flicker at the edge
-      A.hid = blocksView(i, A.hid);
-      const want = A.hid ? 0.01 : 1.25;
+      const want = 1.25; // avatars always stay full size, so reactions are always visible
       A.s += (want - A.s) * (1 - Math.exp(-dt * 6)); A.a.root.scale.setScalar(Math.max(0.01, A.s));
       A.a.update(t, dt, !!(st && st.ph === 'play' && st.turn === i));
     });
-    labels.forEach((l, i) => { const A = avs[i]; l.visible = !A || A.s > 0.6; });
+    labels.forEach(l => { l.visible = true; }); // name badges always show
     // fx
     for (let i = fx.length - 1; i >= 0; i--) {
       const m = fx[i], u = m.userData;
