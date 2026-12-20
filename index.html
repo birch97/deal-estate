@@ -579,7 +579,7 @@ body:not(.ingame)>#toasts{top:auto!important;bottom:calc(var(--sab,0px) + var(--
 {
   const s = document.createElement('script');
   s.src = 'vendor/three.min.js';
-  s.onload = () => { const a = document.createElement('script'); a.src = 'art.js?v=20261217a'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js?v=20261217a'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js?v=20261217a'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js?v=20261217a'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
+  s.onload = () => { const a = document.createElement('script'); a.src = 'art.js?v=20261217a'; a.onload = () => { const v = document.createElement('script'); v.src = 'avatars.js?v=20261217a'; v.onload = () => { const b = document.createElement('script'); b.src = 'scene.js?v=20261220cam'; b.onload = () => { const c = document.createElement('script'); c.src = 'app.js?v=20261217a'; document.body.appendChild(c); }; document.body.appendChild(b); }; document.body.appendChild(v); }; document.body.appendChild(a); };
   s.onerror = () => { document.getElementById('loadmsg').textContent = 'Could not load the 3D engine. Please restart the game.'; };
   document.body.appendChild(s);
 }
