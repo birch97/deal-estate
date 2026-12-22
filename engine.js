@@ -97,6 +97,10 @@
     p.s.forEach(s => { s.k.forEach(id => { if (D[id].v > 0) out.push(id); }); if (s.h != null) out.push(s.h); if (s.t != null) out.push(s.t); });
     return out;
   }
+  // Rainbow Wilds have no money value, so they never count toward a charge. But a player who can't cover a charge
+  // hands over everything on the table, and that includes them.
+  function rainbows(p) { return p.s.reduce((out, s) => out.concat(s.k.filter(id => D[id].multi)), []); }
+  const canLose = p => payables(p).length > 0 || rainbows(p).length > 0;
   function assetTotal(p) { return payables(p).reduce((t, id) => t + D[id].v, 0); }
 
   // rebuild one player's sets: chunk cards per color into full sets, keep buildings on full ones
@@ -419,6 +423,9 @@
       const sum = ids.reduce((s, id) => s + D[id].v, 0);
       const rest = pay.filter(id => !ids.includes(id));
       if (sum < t.amt && rest.length) return 'Pick at least $' + t.amt + 'M';
+      // short of the full amount: any Rainbow Wilds go too. Added here, not asked of the payer, so older apps still work.
+      const rb = sum < t.amt ? rainbows(T) : [];
+      ids.push(...rb);
       // remove buildings first so set integrity is preserved during removal
       ids.forEach(id => {
         const where = removeCard(T, id);
@@ -426,7 +433,8 @@
         else if (where === 's') A.s.push({ c: bestColor(A, id), k: [id], h: null, t: null });
       });
       normalize(T); normalize(A);
-      log(S, T.n + (ids.length ? ' pays $' + sum + 'M to ' + A.n : ' has nothing to pay ' + A.n), t.p, 'paid', pd.by);
+      const rbN = rb.length > 1 ? rb.length + ' Rainbow Wilds' : 'a Rainbow Wild';
+      log(S, T.n + (sum ? ' pays $' + sum + 'M' + (rb.length ? ' and ' + rbN : '') + ' to ' + A.n : rb.length ? ' hands ' + rbN + ' to ' + A.n : ' has nothing to pay ' + A.n), t.p, 'paid', pd.by);
       return null;
     }
     if (pd.k === 'sly') {
@@ -490,7 +498,7 @@
       const w = waiting(S).find(x => x.who === pi); if (!w) return null;
       const pd = S.pend, t = w.t;
       if (t.turn === 't') {
-        const big = pd.k === 'brk' || pd.k === 'sly' || pd.k === 'swap' || (t.amt >= 4 && assetTotal(P) > 0);
+        const big = pd.k === 'brk' || pd.k === 'sly' || pd.k === 'swap' || (t.amt >= 4 && canLose(P));
         if (hasNo(P) && big) return { k: 'no', tgi: w.tgi };
         return { k: 'ok', tgi: w.tgi, pay: pd.k === 'pay' ? choosePay(S, pi, t.amt) : [] };
       }
@@ -547,8 +555,8 @@
         }
       }
       // 7 debt / party
-      if (act('debt').length) { const tp = opp.slice().sort((a, b) => assetTotal(S.p[b]) - assetTotal(S.p[a]))[0]; if (assetTotal(S.p[tp]) > 0) return { k: 'play', id: act('debt')[0], tp }; }
-      if (act('bday').length && opp.some(i => assetTotal(S.p[i]) > 0)) return { k: 'play', id: act('bday')[0] };
+      if (act('debt').length) { const tp = opp.slice().sort((a, b) => assetTotal(S.p[b]) - assetTotal(S.p[a]))[0]; if (canLose(S.p[tp])) return { k: 'play', id: act('debt')[0], tp }; }
+      if (act('bday').length && opp.some(i => canLose(S.p[i]))) return { k: 'play', id: act('bday')[0] };
       // 8 swap if it completes a set
       if (act('swap').length) {
         const mine = []; P.s.forEach(s => { if (!isFull(s)) s.k.forEach(id => mine.push({ id, c: s.c, need: COL[s.c].sz - s.k.length })); });
@@ -700,7 +708,7 @@
         d.cs.forEach(c => {
           if (!rentFor(P, c)) return;
           for (let nd = 0; nd <= Math.min(dl.length, 2 - S.plays); nd++) {
-            (d.multi ? opp : [0]).forEach(tp => { if (!d.multi || assetTotal(S.p[tp]) > 0) push(key + c + nd + '/' + tp, { k: 'play', id, c, dbl: dl.slice(0, nd), tp }); });
+            (d.multi ? opp : [0]).forEach(tp => { if (!d.multi || canLose(S.p[tp])) push(key + c + nd + '/' + tp, { k: 'play', id, c, dbl: dl.slice(0, nd), tp }); });
           }
         });
       } else if (d.t === 'a') {
@@ -708,8 +716,8 @@
         else if (d.a === 'house' || d.a === 'hotel') P.s.forEach((s, si) => {
           if (isFull(s) && !NOBUILD[s.c] && (d.a === 'house' ? s.h == null : s.h != null && s.t == null)) push(key + si, { k: 'play', id, si });
         });
-        else if (d.a === 'debt') opp.forEach(tp => { if (assetTotal(S.p[tp]) > 0) push(key + tp, { k: 'play', id, tp }); });
-        else if (d.a === 'bday') { if (opp.some(i => assetTotal(S.p[i]) > 0)) push(key, { k: 'play', id }); }
+        else if (d.a === 'debt') opp.forEach(tp => { if (canLose(S.p[tp])) push(key + tp, { k: 'play', id, tp }); });
+        else if (d.a === 'bday') { if (opp.some(i => canLose(S.p[i]))) push(key, { k: 'play', id }); }
         else if (d.a === 'brk') opp.forEach(tp => S.p[tp].s.forEach((s, si) => { if (isFull(s)) push(key + tp + '/' + si, { k: 'play', id, tp, si }); }));
         else if (d.a === 'sly') opp.forEach(tp => S.p[tp].s.forEach(s => { if (!isFull(s)) s.k.forEach(tc => push(key + tc, { k: 'play', id, tp, tc })); }));
         else if (d.a === 'swap') {
@@ -868,7 +876,7 @@
     return { k: 'end', disc: discardPick(S, pi, ctx) };
   }
 
-  const API = { COL, CK, ACT, D, NOBUILD, cardName, propName, shuffle, isFull, fullColors, bankTotal, setOf, inFullSet, rentFor, payables, assetTotal, normalize,
+  const API = { COL, CK, ACT, D, NOBUILD, cardName, propName, shuffle, isFull, fullColors, bankTotal, setOf, inFullSet, rentFor, payables, rainbows, assetTotal, normalize,
     newGame, addPlayer, freeAvatar, NAV, start, apply, waiting, rollWaiting, botMove, choosePay, PEND_WORD, LV, botLevel, easyMove, _CFG: CFG };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.DE = API;
 })(typeof window !== 'undefined' ? window : globalThis);
