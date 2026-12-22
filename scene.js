@@ -289,10 +289,13 @@
     }
   }
 
-  let frameErr = 0;
+  let frameErr = 0, qpHold = false, qpHoldAt = 0;   // qpHold: the Quick Play screen covers the table
   function frame() { try { frameInner(); } catch (e) { if (frameErr++ < 3) console.error('frame', e); } }
   function frameInner() {
     const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+    // While the Quick Play card is up, stop drawing the table (after a moment for cards to settle) so the GPU is free
+    // for the spinner: on iPhone the full-screen 3D render was what made the wheel stutter.
+    if (qpHold && t >= qpHoldAt) return;
     // card tweens
     cardMeshes.forEach(m => {
       const tw = m.userData.tw; if (!tw) return;
@@ -397,5 +400,5 @@
 
   function react(pi, k) { const A = avs[pi]; if (A) A.a.react(k, clock.elapsedTime); }
   function renderer() { return R; }
-  window.SCENE = { renderer, react, rollDie, clearDice, setMenu(v) { menu = v; }, init, layout, focus, setFocus, setAuto, burst, coins, get auto() { return auto; } };
+  window.SCENE = { renderer, react, rollDie, clearDice, setMenu(v) { menu = v; }, setQpHold(v) { v = !!v; if (v === qpHold) return; qpHold = v; qpHoldAt = (clock ? clock.elapsedTime : 0) + 0.9; }, init, layout, focus, setFocus, setAuto, burst, coins, get auto() { return auto; } };
 })();
