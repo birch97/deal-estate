@@ -175,5 +175,5 @@
   function backURL() { if (!backUrl) backUrl = backCanvas().toDataURL('image/png'); return backUrl; }
   function reset() { for (const k in cvCache) delete cvCache[k]; for (const k in urlCache) delete urlCache[k]; backCv = null; backUrl = null; }
 
-  window.ART = { W, H, faceCanvas, backCanvas, faceURL, backURL, keyOf, reset, MONEY, ACOL, faces, draw: { base, rr, fit, wrap, FD, FT } };
+  window.ART = { W, H, faceCanvas, backCanvas, faceURL, backURL, keyOf, reset, MONEY, ACOL, faces, backs: {}, draw: { base, rr, fit, wrap, FD, FT } };
 })();

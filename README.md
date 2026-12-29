@@ -15,7 +15,7 @@ Hosted with GitHub Pages: Settings → Pages → Branch `main` → Save.
 ## Code
 
 - `engine.js`: the card list, seats, dice roll and Deal Estate's rules and bots. `games.js`: the other two games.
-- `art.js`, `faces.js`: card faces, all drawn in code. `scene.js`, `app.js`: the 3D table and the screens.
+- `art.js`, `faces.js`: the cards, all drawn in code. Each game has its own fronts and default back; the Locker's one "House Deck" choice shows as the deck of the game being played (`CARDBACKS.keyFor`). `scene.js`, `app.js`: the 3D table and the screens.
 - `npm test`: rules, whole bot games, stats and catalog checks.
 - `npm run build:artifact`: the claude.ai version in `www-artifact/`. It uses the page's own rooms, so it has no accounts or friends.
 

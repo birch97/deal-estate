@@ -1,13 +1,15 @@
-/* Deal Estate Games: card faces for Last Call and Briscola, drawn with the same card stock, color panels, round badges and
-   type as the Deal Estate deck (art.js). All of it is original art, drawn in code. */
+/* Deal Estate Games: the Last Call and Briscola decks. Each game has its own card stock, layout and back: Last Call is a
+   neon bar sign on dark stock, Briscola an old printed deck on cream paper with a tiled back. The type is shared with the
+   Deal Estate deck (art.js). ART.backs holds the back each game uses until a player picks another one (cards.js).
+   All of it is original art, drawn in code. */
 (function () {
   'use strict';
   const { D, LCOL, LACT, BSUIT, BRANK } = window.DE;
-  const { base, rr, fit, wrap, FD, FT } = ART.draw, { W, H } = ART;
+  const { rr, fit, wrap, FD, FT } = ART.draw, { W, H } = ART;
   const center = g => { g.textAlign = 'center'; g.textBaseline = 'middle'; };
-  // the round white badge in a card's corner, like the $ badge of a Deal Estate card
-  function badge(g, x, y, col, paint) { g.save(); g.beginPath(); g.arc(x, y, 34, 0, 7); g.fillStyle = '#fffdf7'; g.fill(); g.lineWidth = 4; g.strokeStyle = col; g.stroke(); g.fillStyle = g.strokeStyle = col; center(g); g.translate(x, y); paint(); g.restore(); }
-  const both = f => { f(56, 56, 0); f(W - 56, H - 56, Math.PI); };
+  // something drawn in the top left corner, and again upside down in the opposite one
+  const both = (g, x, y, paint) => [0, 1].forEach(i => { g.save(); g.translate(i ? W - x : x, i ? H - y : y); if (i) g.rotate(Math.PI); center(g); paint(i); g.restore(); });
+  const stock = (g, col, line) => { g.clearRect(0, 0, W, H); rr(2, 2, W - 4, H - 4, 22, g); g.fillStyle = col; g.fill(); g.lineWidth = 3; g.strokeStyle = line; g.stroke(); };
 
   // ---------- Last Call: each colour also has its own symbol, so colours never have to be told apart by hue ----------
   const SYM = [
@@ -26,36 +28,54 @@
     else if (k === 'r') { g.beginPath(); g.moveTo(s * .72, s * .62); g.lineTo(s * .1, s * .62); g.arc(s * .1, 0, s * .62, Math.PI / 2, -Math.PI / 2); g.lineTo(s * .3, -s * .62); g.stroke(); g.beginPath(); g.moveTo(s * .3, -s * 1.08); g.lineTo(s * .92, -s * .62); g.lineTo(s * .3, -s * .16); g.closePath(); g.fill(); }
     else { g.font = s * 1.5 + 'px ' + FD; g.fillText(k === 'p' ? '+2' : '+4', 0, s * .08); }
   }
-  const stripes = g => { g.save(); rr(14, 14, W - 28, H - 28, 14, g); g.clip(); g.fillStyle = 'rgba(255,255,255,.09)'; for (let i = -H; i < W; i += 28) { g.beginPath(); g.moveTo(i, 14); g.lineTo(i + 14, 14); g.lineTo(i + 14 + H, H); g.lineTo(i + H, H); g.fill(); } g.restore(); };
   const TEXT = { s: 'The next player loses their turn.', r: 'Play changes direction.', p: 'The next player draws 2 and loses their turn.', w: 'Play it on anything, then pick the color.', f: 'Pick the color. The next player draws 4 and loses their turn.' };
+  const NIGHT = '#17132e', PAPER = '#fffdf7', CX = W / 2, CY = 178;
+  // a neon tube: a wide glow, the colored glass, and a hot line down the middle
+  function tube(g, col, w, path, glow) { g.save(); g.lineCap = g.lineJoin = 'round'; g.shadowColor = col; g.shadowBlur = glow == null ? 16 : glow; g.strokeStyle = col; g.lineWidth = w; g.beginPath(); path(); g.stroke(); g.shadowBlur = 0; g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = w * .3; g.beginPath(); path(); g.stroke(); g.restore(); }
+  // a bar coaster with a scalloped edge
+  function coaster(g, x, y, r, col) { g.fillStyle = col; g.beginPath(); for (let i = 0; i <= 120; i++) { const a = i / 120 * Math.PI * 2, q = r * (1 + .035 * Math.cos(a * 20)); g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } g.closePath(); g.fill(); }
+  const quarter = (i, gap) => [-Math.PI / 2 + i * Math.PI / 2 + gap, -Math.PI / 2 + (i + 1) * Math.PI / 2 - gap];
+  const under = (g, v, y, w, h) => { if (v === 6 || v === 9) { rr(-w / 2, y, w, h, h / 2, g); g.fill(); } };
   ART.faces.u = (g, d) => {
-    if (d.c < 0) {
-      base(g, '#1d1a3a'); stripes(g);
-      // four quarters of a disc, one per colour, with their symbols
-      LCOL.forEach((C, i) => { const a = -Math.PI / 2 + i * Math.PI / 2; g.beginPath(); g.moveTo(W / 2, 176); g.arc(W / 2, 176, 112, a, a + Math.PI / 2); g.closePath(); g.fillStyle = C.hex; g.fill(); sym(g, i, W / 2 + Math.cos(a + Math.PI / 4) * 78, 176 + Math.sin(a + Math.PI / 4) * 78, 21, '#fffdf7'); });
-      g.beginPath(); g.arc(W / 2, 176, 112, 0, 7); g.lineWidth = 6; g.strokeStyle = '#fffdf7'; g.stroke();
-      g.beginPath(); g.arc(W / 2, 176, 48, 0, 7); g.fillStyle = '#fffdf7'; g.fill();
-      g.save(); center(g); g.translate(W / 2, 176); g.fillStyle = '#1d1a3a'; if (d.k === 'f') mark(g, 'f', 37); else { g.font = '58px ' + FD; g.fillText('?', 0, 4); } g.restore();
-      both((x, y, r) => badge(g, x, y, '#1d1a3a', () => { g.rotate(r); if (d.k === 'f') mark(g, 'f', 25); else { g.font = '40px ' + FD; g.fillText('?', 0, 3); } }));
-    } else {
-      const C = LCOL[d.c]; base(g, C.hex); stripes(g);
-      g.beginPath(); g.arc(W / 2, 172, 100, 0, 7); g.fillStyle = '#fffdf7'; g.fill();
-      g.save(); center(g); g.translate(W / 2, 172); g.fillStyle = g.strokeStyle = C.hex;
-      if (d.k === 'n') { g.font = '158px ' + FD; g.fillText(d.v, 0, 8); if (d.v === 6 || d.v === 9) { rr(-30, 66, 60, 8, 4, g); g.fill(); } } else mark(g, d.k, 64);
+    stock(g, NIGHT, '#2f2858'); const C = d.c < 0 ? null : LCOL[d.c];
+    if (C) {
+      rr(18, 18, W - 36, H - 36, 16, g); g.fillStyle = C.hex; g.fill();
+      // light falling from the sign: a paler cone behind the coaster
+      g.save(); rr(18, 18, W - 36, H - 36, 16, g); g.clip(); g.fillStyle = 'rgba(255,255,255,.1)'; for (let i = 0; i < 16; i++) { g.beginPath(); g.moveTo(CX, CY); g.arc(CX, CY, 460, i * Math.PI / 8, (i + .5) * Math.PI / 8); g.fill(); } g.restore();
+      rr(26, 26, W - 52, H - 52, 11, g); g.lineWidth = 2.5; g.strokeStyle = 'rgba(255,253,247,.55)'; g.stroke();
+      coaster(g, CX, CY, 104, NIGHT); coaster(g, CX, CY, 96, PAPER); g.beginPath(); g.arc(CX, CY, 84, 0, 7); g.setLineDash([3, 7]); g.lineCap = 'round'; g.lineWidth = 3; g.strokeStyle = C.hex; g.stroke(); g.setLineDash([]);
+      g.save(); center(g); g.translate(CX, CY); g.fillStyle = g.strokeStyle = C.hex;
+      if (d.k === 'n') { g.font = '136px ' + FD; g.fillText(d.v, 0, 7); under(g, d.v, 56, 52, 8); } else mark(g, d.k, 54);
       g.restore();
-      both((x, y, r) => badge(g, x, y, C.hex, () => { g.rotate(r); if (d.k === 'n') { g.font = '44px ' + FD; g.fillText(d.v, 0, 3); if (d.v === 6 || d.v === 9) { rr(-11, 20, 22, 4, 2, g); g.fill(); } } else mark(g, d.k, d.k === 'p' ? 25 : 19); }));
+      both(g, 55, 58, foot => { g.fillStyle = g.strokeStyle = PAPER; if (d.k === 'n') { g.font = '54px ' + FD; g.fillText(d.v, 0, 2); under(g, d.v, 23, 26, 5); } else mark(g, d.k, d.k === 'p' ? 23 : 19); if (!foot || d.k === 'n') sym(g, d.c, 0, 45, 14, PAPER); });
+    } else {
+      LCOL.forEach((L, i) => { const [a, b] = quarter(i, .1), m = (a + b) / 2; g.beginPath(); g.moveTo(CX, CY); g.arc(CX, CY, 88, a, b); g.closePath(); g.fillStyle = L.hex; g.fill(); tube(g, L.hex, 8, () => g.arc(CX, CY, 104, a, b)); sym(g, i, CX + Math.cos(m) * 65, CY + Math.sin(m) * 65, 18, PAPER); });
+      coaster(g, CX, CY, 45, NIGHT); coaster(g, CX, CY, 39, PAPER);
+      g.save(); center(g); g.translate(CX, CY); g.fillStyle = NIGHT; if (d.k === 'f') mark(g, 'f', 31); else { g.font = '50px ' + FD; g.fillText('?', 0, 4); } g.restore();
+      both(g, 52, 50, () => { g.fillStyle = PAPER; if (d.k === 'f') mark(g, 'f', 27); else { g.font = '52px ' + FD; g.fillText('?', 0, 2); } });
+      // the four colors run along the foot of the card
+      LCOL.forEach((L, i) => tube(g, L.hex, 6, () => { g.moveTo(76 + i * 44, H - 32); g.lineTo(76 + i * 44 + 26, H - 32); }, 10));
     }
-    rr(14, 14, W - 28, H - 28, 14, g); g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke();
-    g.fillStyle = '#fff'; center(g);
-    if (d.k === 'n') { sym(g, d.c, W / 2, 330, 38, '#fffdf7'); g.fillStyle = 'rgba(255,255,255,.85)'; g.font = '17px ' + FT; g.fillText(LCOL[d.c].n.toUpperCase(), W / 2, 394); }
-    else {
-      const n = LACT[d.k]; fit(g, n, '%px ' + FD, 38, W - 50); g.fillText(n, W / 2, 312);
-      g.font = '17px ' + FT; g.fillStyle = 'rgba(255,255,255,.94)'; wrap(g, TEXT[d.k], W / 2, 346, W - 90, 21);
-      if (d.c >= 0) sym(g, d.c, 44, H - 44, 15, '#fffdf7');
-    }
+    g.fillStyle = PAPER; center(g);
+    if (d.k === 'n') { sym(g, d.c, CX, 338, 34, PAPER); g.font = '17px ' + FT; g.fillText(C.n.toUpperCase(), CX, 396); }
+    else { const n = LACT[d.k]; fit(g, n, '%px ' + FD, 36, W - 70); g.fillText(n, CX, 312); g.font = '17px ' + FT; wrap(g, TEXT[d.k], CX, 344, d.k === 'f' ? 210 : 190, 20); }
+  };
+  ART.backs.lastcall = g => {
+    stock(g, NIGHT, '#2f2858'); g.save(); rr(10, 10, W - 20, H - 20, 16, g); g.clip();
+    // a brick wall at night, lit by the sign
+    for (let y = 0, r = 0; y < H; y += 22, r++) for (let x = r % 2 ? -26 : 0; x < W; x += 52) { g.fillStyle = (x * 7 + y * 3) % 5 ? '#211b42' : '#281f4e'; g.fillRect(x + 1.5, y + 1.5, 49, 19); }
+    LCOL.forEach((L, i) => { const m = -Math.PI / 4 + i * Math.PI / 2, x = CX + Math.cos(m) * 120, y = H / 2 + Math.sin(m) * 150, q = g.createRadialGradient(x, y, 0, x, y, 190); q.addColorStop(0, L.hex + '88'); q.addColorStop(1, L.hex + '00'); g.fillStyle = q; g.fillRect(0, 0, W, H); });
+    g.restore();
+    LCOL.forEach((L, i) => {
+      const [a, b] = quarter(i, .09), m = (a + b) / 2, sx = Math.cos(m) > 0 ? 1 : -1, sy = Math.sin(m) > 0 ? 1 : -1;
+      tube(g, L.hex, 9, () => g.arc(CX, H / 2, 112, a, b)); tube(g, L.hex, 4, () => g.arc(CX, H / 2, 97, a, b), 8);
+      tube(g, L.hex, 5, () => { g.moveTo(CX + sx * 20, H / 2 + sy * 198); g.lineTo(CX + sx * 112, H / 2 + sy * 198); g.arcTo(CX + sx * 134, H / 2 + sy * 198, CX + sx * 134, H / 2 + sy * 176, 22); g.lineTo(CX + sx * 134, H / 2 + sy * 26); }, 10);
+      sym(g, i, CX + sx * 94, H / 2 + sy * 156, 25, PAPER);
+    });
+    g.save(); center(g); g.fillStyle = PAPER; g.shadowColor = '#ee4a86'; g.shadowBlur = 18; for (let i = 0; i < 2; i++) { g.font = '55px ' + FD; g.fillText('LAST', CX, H / 2 - 24); g.fillText('CALL', CX, H / 2 + 28); } g.restore();
   };
 
-  // ---------- Briscola: laid out like a property card, with the suit's color in the header ----------
+  // ---------- Briscola: cream paper, a ruled border in the suit's color, and the rank and suit in two corners ----------
   const CREAM = '#fffdf7', INK = '#22201f', RED = '#c8372a', BLUE = '#1f5f8f', GOLD = '#eaa820', GREEN = '#2f7d4b', SKIN = '#f3c79c';
   const pen = (g, f, w) => { if (f) { g.fillStyle = f; g.fill(); } g.lineWidth = w || 5; g.strokeStyle = INK; g.stroke(); };
   const poly = (g, p, f, w) => { g.beginPath(); p.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); pen(g, f, w); };
@@ -106,17 +126,35 @@
 
   const IDX = ['', 'A', '2', '3', '4', '5', '6', '7', 'J', 'N', 'K'], IT = ['Denari', 'Coppe', 'Spade', 'Bastoni'];
   ART.faces.b = (g, d) => {
-    const C = BSUIT[d.c], k = d.k; base(g, '#fbf4e2');
-    rr(14, 14, W - 28, 84, 14, g); g.fillStyle = C.hex; g.fill();
-    g.fillStyle = '#fff'; center(g); const nm = BRANK[k]; fit(g, nm, '%px ' + FD, 34, 170); g.fillText(nm, W / 2 + 22, 48);
-    g.font = '15px ' + FT; g.fillText(('of ' + C.n + ' · ' + IT[d.c]).toUpperCase(), W / 2 + 22, 78);
-    badge(g, 54, 56, C.hex, () => { g.font = '46px ' + FD; g.fillText(IDX[k], 0, 3); });
-    if (k >= 8) { g.save(); g.translate(W / 2, 104); g.scale(.74, .74); g.translate(-190, -118); court(g, d.c, k, 380, 520); g.restore(); }
+    const C = BSUIT[d.c], k = d.k; stock(g, '#fbf2dc', '#d8c9a2');
+    // the border: a heavy and a fine line, notched at the corners like old printed cards
+    const edge = (o, n, w) => { const a = o + n, x = W - o, y = H - o; g.beginPath(); g.moveTo(a, o); g.lineTo(x - n, o); g.arc(x, o, n, Math.PI, Math.PI / 2, true); g.lineTo(x, y - n); g.arc(x, y, n, -Math.PI / 2, Math.PI, true); g.lineTo(a, y); g.arc(o, y, n, 0, -Math.PI / 2, true); g.lineTo(o, a); g.arc(o, o, n, Math.PI / 2, 0, true); g.closePath(); g.lineWidth = w; g.strokeStyle = C.hex; g.stroke(); };
+    edge(13, 11, 5); edge(21, 11, 1.8);
+    both(g, 50, 58, () => { g.fillStyle = C.hex; g.font = '50px ' + FD; g.fillText(IDX[k], 0, 2); pip(g, d.c, 0, 47, .33); });
+    if (k >= 8) { g.save(); g.translate(CX + (k === 9 ? 8 : 0), 62); g.scale(.74, .74); g.translate(-190, -118); court(g, d.c, k, 380, 520); g.restore(); }
     else if (k === 1) {
-      g.save(); g.translate(W / 2, 252); for (let i = 0; i < 20; i++) { g.rotate(Math.PI / 10); g.fillStyle = i % 2 ? '#f6dc9c' : '#f2c14e'; g.beginPath(); g.moveTo(-10, -80); g.lineTo(0, i % 2 ? -114 : -130); g.lineTo(10, -80); g.fill(); } g.restore();
-      disc(g, W / 2, 252, 92, CREAM, 5); pip(g, d.c, W / 2, 252, 1.45);
-    } else { const z = [0, 0, 1.15, .9, .95, .82, .8, .74][k], dx = k < 4 ? 0 : 66, dy = [0, 0, 80, 84, 76, 82, 80, 80][k]; AT[k].forEach(q => pip(g, d.c, W / 2 + q[0] * dx, 252 + q[1] * dy, z)); }
-    // what the card is worth, so nobody has to know the values by heart
-    g.fillStyle = d.v ? C.hex : '#7a7366'; g.font = (d.v ? '24px ' + FD : '15px ' + FT); center(g); g.fillText(d.v ? d.v + ' points' : 'No points', W / 2, H - 30);
+      g.save(); g.translate(CX, 212); for (let i = 0; i < 20; i++) { g.rotate(Math.PI / 10); g.fillStyle = i % 2 ? '#f6dc9c' : '#f2c14e'; g.beginPath(); g.moveTo(-9, -72); g.lineTo(0, i % 2 ? -98 : -112); g.lineTo(9, -72); g.fill(); } g.restore();
+      disc(g, CX, 212, 82, CREAM, 5); pip(g, d.c, CX, 212, 1.3);
+    } else { const z = [0, 0, 1.15, .9, .95, .78, .78, .76][k], dx = k < 4 ? 0 : 48, dy = [0, 0, 78, 84, 74, 84, 84, 82][k]; AT[k].forEach(q => pip(g, d.c, CX + q[0] * dx, 206 + q[1] * dy, z)); }
+    // its name, and what it is worth, so nobody has to know the values by heart
+    center(g); g.fillStyle = '#5d5443'; g.font = '15px ' + FT; g.fillText(BRANK[k] + ' of ' + C.n + ' · ' + IT[d.c], CX - 6, 378);
+    g.fillStyle = d.v ? C.hex : '#7a7366'; g.font = d.v ? '25px ' + FD : '16px ' + FT; g.fillText(d.v ? d.v + ' points' : 'No points', CX - 6, 404);
+  };
+  // the back: painted kitchen tiles around a plate with the four suits
+  ART.backs.briscola = g => {
+    stock(g, '#fbf2dc', '#d8c9a2'); const TB = '#1d4f86', TL = '#7fb0d2', TC = '#f7ecd2', S = 70; g.save(); rr(12, 12, W - 24, H - 24, 14, g); g.clip(); g.fillStyle = TC; g.fillRect(0, 0, W, H);
+    for (let j = 0; j < 6; j++) for (let i = 0; i < 4; i++) {
+      g.save(); g.translate(20 + S * (i + .5), 14 + S * (j + .5));
+      for (let q = 0; q < 4; q++) {
+        g.save(); g.rotate(q * Math.PI / 2); g.fillStyle = TB; g.beginPath(); g.moveTo(-S / 2, -S / 2); g.arc(-S / 2, -S / 2, 25, 0, Math.PI / 2); g.fill(); g.fillStyle = TC; g.beginPath(); g.moveTo(-S / 2, -S / 2); g.arc(-S / 2, -S / 2, 17, 0, Math.PI / 2); g.fill(); g.fillStyle = GOLD; g.beginPath(); g.moveTo(-S / 2, -S / 2); g.arc(-S / 2, -S / 2, 10, 0, Math.PI / 2); g.fill();
+        g.fillStyle = TB; g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(-15, -12, -9, -27, 0, -33); g.bezierCurveTo(9, -27, 15, -12, 0, 0); g.fill(); g.fillStyle = TL; g.beginPath(); g.ellipse(0, -17, 3.6, 8.5, 0, 0, 7); g.fill(); g.restore();
+      }
+      g.beginPath(); g.arc(0, 0, 7.5, 0, 7); g.fillStyle = RED; g.fill(); g.lineWidth = 3; g.strokeStyle = TC; g.stroke(); g.restore();
+    }
+    g.lineWidth = 1.2; g.strokeStyle = 'rgba(29,79,134,.35)'; for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(20 + i * S, 0); g.lineTo(20 + i * S, H); g.stroke(); } for (let j = 0; j < 7; j++) { g.beginPath(); g.moveTo(0, 14 + j * S); g.lineTo(W, 14 + j * S); g.stroke(); }
+    g.restore(); rr(12, 12, W - 24, H - 24, 14, g); g.lineWidth = 9; g.strokeStyle = TB; g.stroke(); rr(19, 19, W - 38, H - 38, 9, g); g.lineWidth = 2.5; g.strokeStyle = GOLD; g.stroke();
+    const y = H / 2; [[118, TB], [111, TC], [104, GOLD], [99, TC]].forEach(([r, c]) => { g.beginPath(); g.arc(CX, y, r, 0, 7); g.fillStyle = c; g.fill(); });
+    [[0, -58], [58, 0], [0, 58], [-58, 0]].forEach((q, i) => pip(g, i, CX + q[0], y + q[1], .62));
+    g.save(); g.translate(CX, y); for (let i = 0; i < 8; i++) { g.rotate(Math.PI / 4); g.fillStyle = i % 2 ? TB : RED; g.beginPath(); g.moveTo(-6, 0); g.lineTo(0, -19); g.lineTo(6, 0); g.fill(); } g.beginPath(); g.arc(0, 0, 6, 0, 7); g.fillStyle = GOLD; g.fill(); g.restore();
   };
 })();

@@ -37,19 +37,25 @@
     avG = new T.Group(); sc.add(avG);
     tblG = new T.Group(); sc.add(tblG);
     // a few cards to sit on the table previews, and three to hold up when choosing a back or a finish
-    cards = new T.Group(); held = new T.Group(); sc.add(held); const D = window.DE.D;
-    const pick = [D.findIndex(d => d.t === 'p' && d.c === 'db'), D.findIndex(d => d.t === 'm' && d.v === 10), D.findIndex(d => d.t === 'p' && d.c === 'rd'), D.findIndex(d => d.a === 'brk'), D.findIndex(d => d.t === 'p' && d.c === 'gr'), D.findIndex(d => d.t === 'm' && d.v === 5), D.findIndex(d => d.t === 'w' && d.multi)].map(i => i < 0 ? 0 : i);
-    const geo = new T.BoxGeometry(1, 1.4, .012); cardIds = pick; edgeM = new T.MeshStandardMaterial({ color: '#efe8d8' });
-    pick.forEach((id, i) => { const m = new T.Mesh(geo, edgeM); m.castShadow = true; m.rotation.set(-Math.PI / 2, 0, 0); const o = i - 3; m.position.set(o * 1.15, .02 + i * .002, 2.6 + Math.abs(o) * .18); m.rotation.z = -o * .08; cards.add(m); });
+    cards = new T.Group(); held = new T.Group(); sc.add(held);
+    cardIds = sample(H.game());
+    const geo = new T.BoxGeometry(1, 1.4, .012); edgeM = new T.MeshStandardMaterial({ color: '#efe8d8' });
+    cardIds.forEach((id, i) => { const m = new T.Mesh(geo, edgeM); m.castShadow = true; m.rotation.set(-Math.PI / 2, 0, 0); const o = i - 3; m.position.set(o * 1.15, .02 + i * .002, 2.6 + Math.abs(o) * .18); m.rotation.z = -o * .08; cards.add(m); });
     [2, 3, 1].forEach((k, i) => { const m = new T.Mesh(geo, edgeM); m.castShadow = true; m.userData.i = k; m.position.set((i - 1) * 1.25, 1.35, (i === 1 ? .5 : 0)); held.add(m); });
     deckM = new T.Mesh(new T.BoxGeometry(1, 1.4, .3), edgeM); deckM.rotation.x = -Math.PI / 2; deckM.position.set(-.7, .15, -.2); cards.add(deckM);
     cv.addEventListener('pointerdown', e => { const x0 = e.clientX; let last = x0; const mv = ev => { ST.spin += (ev.clientX - last) * .012; last = ev.clientX; }; const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); });
     return true;
   }
+  // seven cards of a game to show off a table, a back or a finish on. The preview is always of the game being played.
+  function sample(game) {
+    const D = window.DE.D, u = (c, k, v) => d => d.t === 'u' && d.c === c && d.k === k && (v == null || d.v === v), b = (c, k) => d => d.t === 'b' && d.c === c && d.k === k, p = c => d => d.t === 'p' && d.c === c, m = v => d => d.t === 'm' && d.v === v;
+    const L = { lastcall: [u(0, 'n', 7), u(1, 'r'), u(3, 'n', 4), u(-1, 'f'), u(2, 'n', 9), u(0, 's'), u(-1, 'w')], briscola: [b(1, 1), b(2, 3), b(0, 10), b(3, 9), b(2, 8), b(1, 5), b(0, 1)] };
+    return (L[game] || [p('db'), m(10), p('rd'), d => d.a === 'brk', p('gr'), m(5), d => d.t === 'w' && d.multi]).map(f => Math.max(0, D.findIndex(f)));
+  }
   // the preview cards in a back and a finish
   const faces = {}; let skinned = '';
   function skinCards(back, finish) {
-    if (skinned === back + '|' + finish) return; skinned = back + '|' + finish; const b = CARDBACKS.mat(back);
+    const game = H.game(), want = CARDBACKS.keyFor(back, game) + '|' + finish + '|' + game; if (skinned === want) return; skinned = want; cardIds = sample(game); const b = CARDBACKS.mat(back, game);
     const dress = (m, id) => { const f = faces[id] || (faces[id] = new T.MeshStandardMaterial({ map: tex(ART.faceCanvas(id, 1)), roughness: .5 })); m.material = [edgeM, edgeM, edgeM, edgeM, FINISH.mat(f, 'lk' + id, finish), b]; };
     cardIds.forEach((id, i) => dress(cards.children[i], id)); held.children.forEach(m => dress(m, cardIds[m.userData.i])); deckM.material = [edgeM, edgeM, edgeM, edgeM, b, b];
   }
@@ -192,12 +198,11 @@
     emote: id => moving(id, a => { a.emote(id, 0); return EMOTES.byId(id).d; }, EMOTES.byId(id).key || { rain: .62, clap: .43, nope: .24, mic: .56, sweat: .6 }[id] || .5),
     reaction: id => moving(id, a => { a.react('cheer', 0, id); return 1.7; }, RXT[id] || .38),
     celebration(id) { const s = set3('#0f2438', 1, 2), f = floor(s), k = id === 'default' ? null : CELEBRATE.play(id, s, [0, .02, 0], '#38b8ff', false); if (k) k.at(k.end * .45); else FX.emit(s, { c: ['#38b8ff', '#f4c860', '#ffffff'], n: 70, up: 7, v: 3, g: 9, life: 2.2, size: .2 }).tick(.6); const u = shoot(s, camAt(40, 1, [0, 3.4, 8.4], [0, 1.9, 0]), 200, 200, JPG); if (k) k.stop(); f.geometry.dispose(); return u; },
-    cardback: id => CARDBACKS.url(id), cardfinish: id => FINISH.shot(cardId('gr'), id), sounds: id => sleeve(id, 220, 200).toDataURL(JPG, .9), quickchat: id => bubbles(id).toDataURL('image/png'),
+    cardback: id => CARDBACKS.url(id, H.game()), cardfinish: id => FINISH.shot(sample(H.game())[4], id), sounds: id => sleeve(id, 220, 200).toDataURL(JPG, .9), quickchat: id => bubbles(id).toDataURL('image/png'),
     nameplate: id => { const me = H.me(); return PLATES.canvas(id, { text: me.name || 'Player', col: H.hsl(me.hue) }).toDataURL('image/png'); }, avatar: id => H.avImg(+id),
     // painted win screens are one still frame; the older ones are live HTML (vsMini)
     victory: id => VICTORY.loadFonts(id).then(() => { const d = document.createElement('div'); VICTORIES.mount(id, d, { name: H.me().name || 'Sam', me: false }, .6); return d.firstChild.toDataURL(JPG, .85); }),
   };
-  const cardId = c => { const i = window.DE.D.findIndex(d => d.t === 'p' && d.c === c); return i < 0 ? 0 : i; };
   // an accessory on the player's own avatar: one slot, or the whole fit ('fit', id = ACCESSORIES.key)
   function paintFit(kind, id) {
     const s = set3('', 1.5, 2.3), a = AV.make(H.me().av), A = a.def.acc; a.wear(kind === 'fit' ? LO.fit() : { [kind]: id }); a.root.rotation.y = kind === 'back' ? Math.PI - .5 : -.38; s.add(a.root); a.update(1.2, 0, false);
@@ -205,7 +210,7 @@
     if (kind === 'hat') { cy = A.bust[0] + A.bust[1] * .22; size = A.bust[1] * 1.5; } else if (kind === 'neck') { cy = A.neck.y + .25; size = Math.max(1.7, A.bust[1] * .95); } else if (kind === 'fit') { cy = (A.neck.y + A.hat.y) / 2 + .1; size = (A.hat.y - A.neck.y) + 1.9; } else if (kind === 'back') { cy = a.top * .52; size = a.top * 1.35; }
     const d = size / (2 * Math.tan(15 * Math.PI / 180)), u = shoot(s, camAt(30, 1, [0, cy + size * .08, d], [0, cy, 0]), 220, 220); a.dispose(); return u;
   }
-  const keyOf = (k, id) => { const me = H.me(); return k + ':' + id + (perAv(k) ? ':' + me.av : k === 'nameplate' || k === 'victory' ? ':' + (me.name || '') + (k === 'nameplate' ? me.hue : '') : ''); };
+  const keyOf = (k, id) => { const me = H.me(); return k + ':' + id + (perAv(k) ? ':' + me.av : k === 'cardback' || k === 'cardfinish' ? ':' + H.game() : k === 'nameplate' || k === 'victory' ? ':' + (me.name || '') + (k === 'nameplate' ? me.hue : '') : ''); };
   /** The picture of an item, at once. '' when it can't be drawn (yet). */
   function thumb(kind, id) {
     const key = keyOf(kind, id); if (typeof thumbs[key] === 'string') return thumbs[key]; let u = '';
