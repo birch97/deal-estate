@@ -22,6 +22,7 @@ Object.keys(LO.ITEMS).forEach(k => {
 ok('every kind in the Locker has items', LO.KINDS.every(K => ['avatar', 'color', 'accessory'].includes(K.k) || LO.ITEMS[K.k]));
 ok('any player can equip every look', Object.keys(LO.DEF).every(k => LO.ITEMS[k].every(i => { LO.set(k, i.id); return LO.get(k) === i.id; })));
 ok('quick chat: nine lines a pack, short enough to send', QUICKCHAT.LIST.every(q => q.say.length === 9 && q.say.every(t => t.length <= 40)));
+ok('the default card back is each game\u2019s own, and a picked one is the same in every game', (() => { const CB = ctx.CARDBACKS, G = Object.keys(DE.GAMES), k = G.map(g => CB.keyFor('default', g)); return CB.keyFor('default', 'deal') === 'default' && new Set(k).size === G.length && G.every(g => CB.keyFor('galaxy', g) === 'galaxy') && LO.ITEMS.cardback.filter(i => /^default/.test(i.id)).length === 1; })());
 const long = { ac: LO.ACC.map(k => LO.ITEMS[k].reduce((a, b) => b.id.length > a.length ? b.id : a, '')) }; LO.KINDS.filter(K => K.wire).forEach(K => { long[K.wire] = LO.ITEMS[K.k].reduce((a, b) => b.id.length > a.length ? b.id : a, ''); });
 ok('the longest outfit still fits the server limit of 600 characters', JSON.stringify(long).length < 600);
 ok('an outfit arrives as it was sent', JSON.stringify(LO.cleanSeat(long)) === JSON.stringify(LO.cleanSeat(LO.cleanSeat(long))) && LO.cleanSeat(long).cb === long.cb && String(LO.cleanSeat(long).ac) === String(long.ac));

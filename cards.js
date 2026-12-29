@@ -32,20 +32,24 @@
     { id: 'jester', name: 'Harlequin', blurb: 'The joke is on whoever draws it', draw(g) { const C = ['#7a2ab8', '#ffd23f', '#1fae8a', '#f0384a']; for (let y = -1; y < 9; y++) for (let x = -1; x < 6; x++) { const X = x * 64 + (y % 2 ? 32 : 0), Y = y * 56; poly(g, [[X, Y - 56], [X + 32, Y], [X, Y + 56], [X - 32, Y]], C[((x + y * 2) % 4 + 4) % 4]); circ(g, X, Y - 56, 5, '#fff'); } circ(g, CX, CY, 74, '#17161c'); circ(g, CX, CY, 66, '#fff8e8'); g.save(); g.translate(CX, CY + 6); [[-1, '#7a2ab8'], [0, '#ffd23f'], [1, '#1fae8a']].forEach(([s, c]) => { g.fillStyle = c; g.beginPath(); g.moveTo(-24 + s * 2, 6); g.quadraticCurveTo(s * 26 - 6, -50, s * 46, -28 - (s ? 0 : 26)); g.quadraticCurveTo(s * 30 + 6, -20, 24 + s * 2, 6); g.fill(); circ(g, s * 46, -26 - (s ? 0 : 28), 6, '#f0384a'); }); circ(g, 0, 20, 25, '#ffe0c0'); [-9, 9].forEach(x => circ(g, x, 15, 3.4, '#17161c')); g.strokeStyle = '#17161c'; g.lineWidth = 3; g.beginPath(); g.arc(0, 20, 12, .3, PI - .3); g.stroke(); circ(g, 0, 20, 4.5, '#f0384a'); g.restore(); } },
     { id: 'money', name: 'Cold Cash', blurb: 'Technically not legal tender', draw(g) { fill(g, '#bfdcae'); const c = '#2f6b3a'; for (let i = 0; i < 26; i++) { g.strokeStyle = 'rgba(47,107,58,.28)'; g.lineWidth = 1.4; g.beginPath(); g.ellipse(CX, CY, 20 + i * 9, 200 - i * 6, i * .12, 0, TAU); g.stroke(); } frame(g, 22, c, 7, 6); frame(g, 34, c, 2, 4); circ(g, CX, CY, 84, '#dcedcc'); oring(g, CX, CY, 84, c, 6); oring(g, CX, CY, 74, c, 1.6); icon(g, 'house', CX, CY - 4, 92, c); word(g, 'IN RENT WE TRUST', CX, CY + 108, 20, c); [[62, 66, 0], [258, 66, 0], [62, 382, PI], [258, 382, PI]].forEach(([x, y, a]) => at(g, x, y, a, 1, () => { circ(g, 0, 0, 25, c); word(g, '40', 0, 1, 27, '#dcedcc'); })); } },
   ];
-  const DEFB = { id: 'default', name: 'House Red', blurb: 'The deck as printed' };
+  // 'default' is one choice for every game: it shows as the deck of the game being played (ART.backs, or Deal Estate's own)
+  const DEFB = { id: 'default', name: 'House Deck', blurb: 'The standard deck of the game you play' };
   const LIST = [DEFB].concat(B.map(b => ({ id: b.id, name: b.name, blurb: b.blurb })));
   const byId = Object.create(null); B.forEach(b => { byId[b.id] = b; });
   const cvs = new Map(), urls = new Map();
-  function backCanvas(id) {
-    if (!byId[id]) return window.ART.backCanvas(); if (cvs.has(id)) return cvs.get(id);
-    const c = K.canvas(W, H), g = c.getContext('2d'); g.beginPath(); g.roundRect(2, 2, W - 4, H - 4, 22); g.fillStyle = '#fffdf7'; g.fill();
-    g.save(); g.beginPath(); g.roundRect(12, 12, W - 24, H - 24, 16); g.clip(); byId[id].draw(g); g.restore(); cvs.set(id, c); return c;
+  /** The design a pick stands for in a game: itself, or for 'default' that game's own back. */
+  const keyFor = (id, game) => byId[id] ? id : ART.backs[game] ? 'default.' + game : 'default';
+  function paintBack(k) {
+    if (k === 'default') return window.ART.backCanvas(); if (cvs.has(k)) return cvs.get(k);
+    const c = K.canvas(W, H), g = c.getContext('2d'); cvs.set(k, c); if (!byId[k]) { ART.backs[k.slice(8)](g); return c; }
+    g.beginPath(); g.roundRect(2, 2, W - 4, H - 4, 22); g.fillStyle = '#fffdf7'; g.fill();
+    g.save(); g.beginPath(); g.roundRect(12, 12, W - 24, H - 24, 16); g.clip(); byId[k].draw(g); g.restore(); return c;
   }
-  const backMats = {};
+  const backCanvas = (id, game) => paintBack(keyFor(id, game)), backMats = {};
   /** The 3D material of a card back, one per design, kept for the whole session. */
-  function backMat(id) { const k = byId[id] ? id : 'default'; if (!backMats[k]) { const t = new T.CanvasTexture(backCanvas(k)); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; backMats[k] = new T.MeshStandardMaterial({ map: t, roughness: .5 }); } return backMats[k]; }
-  const reprint = () => { const m = backMats.default; if (m) { m.map.image = window.ART.backCanvas(); m.map.needsUpdate = true; } cvs.clear(); };
-  window.CARDBACKS = { LIST, has: id => id === 'default' || !!byId[id], canvas: backCanvas, mat: backMat, reprint, url(id) { if (!urls.has(id)) urls.set(id, backCanvas(id).toDataURL('image/jpeg', .9)); return urls.get(id); } };
+  function backMat(id, game) { const k = keyFor(id, game); if (!backMats[k]) { const t = new T.CanvasTexture(paintBack(k)); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; backMats[k] = new T.MeshStandardMaterial({ map: t, roughness: .5 }); } return backMats[k]; }
+  const reprint = () => { cvs.clear(); urls.clear(); Object.keys(backMats).forEach(k => { if (!byId[k]) { const m = backMats[k]; m.map.image = paintBack(k); m.map.needsUpdate = true; } }); };
+  window.CARDBACKS = { LIST, has: id => id === 'default' || !!byId[id], keyFor, canvas: backCanvas, mat: backMat, reprint, url(id, game) { const k = keyFor(id, game); if (!urls.has(k)) urls.set(k, paintBack(k).toDataURL('image/jpeg', .9)); return urls.get(k); } };
 
   // ---------- finishes ----------
   // c = the printed color, p = the place on the card (0..1, 0..1.4), e = 1 at the rim fading to 0 inside, l = how light the

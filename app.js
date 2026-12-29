@@ -1306,7 +1306,7 @@
       setAv: i => { myAv = i | 0; ls.set('de-av', myAv); syncProf(); },
       setHue: h => { myHue = h | 0; ls.set('de-hue', myHue); syncProf(); },
       taken: () => { const t = new Set(); if (S && S.ph === 'lobby' && mode !== 'menu') S.p.forEach(P => { if (P.id !== myPid) t.add(P.av | 0); }); return t; },
-      inLobby: () => mode !== 'menu',
+      inLobby: () => mode !== 'menu', game: () => S && mode !== 'menu' ? gid() : pickG,
       close: () => setProf(false),
       changed: k => { if (k === 'quickchat' || k === 'all') fillQuick(); applyLoadout(); syncMe(); ls.set('de-loadout-at', String(Date.now())); backupSoon(); },
       avImg, hsl, HUES, tap: () => SND.play('tap'), sound: k => SND.play(k),

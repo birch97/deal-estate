@@ -128,10 +128,12 @@
   }
   // a card wears its holder's back and finish (cards.js); the deck wears the host's back
   const faceMats = {}; let edgeMat = null;
+  // Every card belongs to one game, which decides what the default back looks like.
+  const gameOfCard = id => Object.values(DE.GAMES).find(G => id >= G.from && id < G.to).id;
   // (the card DE.ALT is a different one in games shared with version 1.0 of the app)
   function skin(id, back, finish) {
     const m = cardMeshes[id], want = back + '|' + finish + (id === DE.ALT ? D[id].t : ''); if (m.userData.skin === want) return; m.userData.skin = want;
-    const k = window.ART.keyOf(id); m.material = [edgeMat, edgeMat, edgeMat, edgeMat, FINISH.mat(faceMats[k], k, finish), CARDBACKS.mat(back)];
+    const k = window.ART.keyOf(id); m.material = [edgeMat, edgeMat, edgeMat, edgeMat, FINISH.mat(faceMats[k], k, finish), CARDBACKS.mat(back, gameOfCard(id))];
   }
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
