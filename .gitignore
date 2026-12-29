@@ -6,3 +6,4 @@ ios/DerivedData/
 *.xcuserstate
 xcuserdata/
 .DS_Store
+www-artifact/

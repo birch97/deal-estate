@@ -43,9 +43,14 @@
     house: { n: 'House', v: 3, d: 'Add to a complete set. Rent +$3M. Not on Transit or Utilities.' },
     hotel: { n: 'Hotel', v: 4, d: 'Add to a complete set that has a House. Rent +$4M.' },
     dbl: { n: 'Double Rent', v: 1, d: 'Play with a Rent card to double the rent. Counts as a play.' },
+    // Test cards (not in the classic deck)
+    pick: { n: 'Pickpocket', v: 3, d: 'Take one random card from the hand of a player you choose.' },
+    skip: { n: 'Skip', v: 4, d: 'The next player loses their next turn. They can Nope it.' },
   };
 
   // ---------- deck ----------
+  // The classic 106: 20 money, 28 properties, 11 property wilds, 13 rent (3 any-color + 2 of each two-color pair)
+  // and 34 actions. This is the original deck: no Pickpocket or Skip.
   const D = [];
   function add(n, o) { for (let i = 0; i < n; i++) D.push(Object.assign({ id: D.length }, o)); }
   [[1, 6], [2, 5], [3, 3], [4, 3], [5, 2], [10, 1]].forEach(([v, n]) => add(n, { t: 'm', v }));
@@ -55,13 +60,48 @@
   add(2, { t: 'w', cs: CK.slice(), v: 0, multi: 1 });
   add(2, { t: 'r', cs: CK.slice(), v: 3, multi: 1 });
   [['gr', 'db'], ['rd', 'ye'], ['pk', 'or'], ['lb', 'br'], ['rr', 'ut']].forEach(cs => add(2, { t: 'r', cs, v: 1 }));
-  [['brk', 2], ['no', 3], ['sly', 3], ['swap', 4], ['debt', 3], ['bday', 3], ['go', 10], ['house', 3], ['hotel', 2], ['dbl', 2]]
-    .forEach(([a, n]) => add(n, { t: 'a', a, v: ACT[a].v }));
-  if (D.length !== 106) throw new Error('deck size ' + D.length);
+  const acts = l => l.forEach(([a, n]) => add(n, { t: 'a', a, v: ACT[a].v }));
+  acts([['brk', 2], ['no', 3], ['sly', 3], ['swap', 3]]);
+  // Version 1.0 of the app has a fourth Swap in this place instead of a third any-color Rent. Every other card has the
+  // same number in both, so a game shared with that version, or saved by it, only needs this one card switched.
+  const ALT = D.length;
+  add(1, { t: 'r', cs: CK.slice(), v: 3, multi: 1 });
+  const SLOT = { now: D[ALT], v1: { id: ALT, t: 'a', a: 'swap', v: ACT.swap.v } };
+  // S.dk says which deck a game was dealt from: 2 is today's, none is version 1.0's. S.old: the host found a player on 1.0.
+  function useDeck(S) { D[ALT] = S && gameOf(S) === GAMES.deal && S.ph !== 'lobby' && S.dk !== 2 ? SLOT.v1 : SLOT.now; }
+  acts([['debt', 3], ['bday', 3], ['go', 10], ['house', 3], ['hotel', 2], ['dbl', 2]]);
+  const CLASSIC = 106;
+  if (D.length !== CLASSIC) throw new Error('deck size ' + D.length);
+  // The other games' cards follow in the same list, so the table, card art, card backs and finishes treat them alike.
+  // Last Call, 108 cards: for each colour one 0, two each of 1 to 9, Skip, Reverse and Plus Two; then 4 Wild and 4 Wild +4.
+  // k: n number, s Skip, r Reverse, p Plus Two, w Wild, f Wild +4. v is what the card scores for the round's winner.
+  const LCOL = [{ n: 'Orange', hex: '#f47b0a' }, { n: 'Purple', hex: '#4b35c9' }, { n: 'Green', hex: '#0d8f6b' }, { n: 'Pink', hex: '#ee4a86' }];
+  const LACT = { s: 'Skip', r: 'Reverse', p: 'Plus Two', w: 'Wild', f: 'Wild +4' };
+  LCOL.forEach((_, c) => {
+    for (let v = 0; v <= 9; v++) add(v ? 2 : 1, { t: 'u', c, k: 'n', v });
+    ['s', 'r', 'p'].forEach(k => add(2, { t: 'u', c, k, v: 20 }));
+  });
+  ['w', 'f'].forEach(k => add(4, { t: 'u', c: -1, k, v: 50 }));
+  // Briscola, 40 cards: four suits, ranks 1 (Ace) to 7, 8 Jack, 9 Knight, 10 King. v is the card's points.
+  const BSUIT = [{ n: 'Coins', hex: '#c98706' }, { n: 'Cups', hex: '#c8372a' }, { n: 'Swords', hex: '#1f5f8f' }, { n: 'Clubs', hex: '#2f7d4b' }];
+  const BRANK = ['', 'Ace', '2', '3', '4', '5', '6', '7', 'Jack', 'Knight', 'King'];
+  BSUIT.forEach((_, c) => { for (let k = 1; k <= 10; k++) add(1, { t: 'b', c, k, v: [0, 11, 0, 10, 0, 0, 0, 0, 2, 3, 4][k] }); });
+  if (D.length !== 254) throw new Error('card list ' + D.length);
+  // which cards each game uses, and how many can play. games.js adds the rules of the other two.
+  const GAMES = {
+    deal: { id: 'deal', name: 'Deal Estate', from: 0, to: CLASSIC, max: 5 },
+    lastcall: { id: 'lastcall', name: 'Last Call', from: CLASSIC, to: CLASSIC + 108, max: 5 },
+    briscola: { id: 'briscola', name: 'Briscola', from: CLASSIC + 108, to: D.length, max: 4 },
+  };
+  const gameOf = S => GAMES[S && S.g] || GAMES.deal;
+  const deckOf = g => D.slice((GAMES[g] || GAMES.deal).from, (GAMES[g] || GAMES.deal).to).map(d => d.id);
+  const COPIES = a => D.filter(d => d.t === 'a' && d.a === a).length;
 
   function cardName(id) {
     const d = D[id];
     if (d.t === 'm') return '$' + d.v + 'M';
+    if (d.t === 'u') return (d.c < 0 ? '' : LCOL[d.c].n + ' ') + (d.k === 'n' ? d.v : LACT[d.k]);
+    if (d.t === 'b') return BRANK[d.k] + ' of ' + BSUIT[d.c].n;
     if (d.t === 'p') return d.nm;
     if (d.t === 'w') return d.multi ? 'Rainbow Wild' : COL[d.cs[0]].n + '/' + COL[d.cs[1]].n + ' Wild';
     if (d.t === 'r') return d.multi ? 'Any-color Rent' : COL[d.cs[0]].n + '/' + COL[d.cs[1]].n + ' Rent';
@@ -153,19 +193,19 @@
 
   // ---------- state ----------
   function newGame(code, host) {
-    return { v: 1, code, ph: 'lobby', p: [], deck: [], disc: [], turn: 0, plays: 0, pend: null, log: [], ln: 0, win: -1, ack: {}, host };
+    return { v: 1, code, ph: 'lobby', p: [], deck: [], disc: [], turn: 0, dir: 1, skips: {}, plays: 0, pend: null, log: [], ln: 0, win: -1, ack: {}, host };
   }
-  const NAV = 5;
+  const NAV = 10, NAV1 = 5;   // characters now, and in version 1.0 of the app
   function freeAvatar(S, want, skip) {
     const used = S.p.filter(p => p !== skip).map(p => p.av);
-    want = want | 0;
-    if (want >= 0 && want < NAV && !used.includes(want)) return want;
-    for (let i = 0; i < NAV; i++) if (!used.includes(i)) return i;
+    want = want | 0; const max = S.old ? NAV1 : NAV;
+    if (want >= 0 && want < max && !used.includes(want)) return want;
+    for (let i = 0; i < max; i++) if (!used.includes(i)) return i;
     return 0;
   }
   // lv is a bot's difficulty: 0 Easy, 1 Medium, 2 Hard
   function addPlayer(S, id, n, hu, bot, av, lv) {
-    if (S.ph !== 'lobby' || S.p.length >= 5 || S.p.some(p => p.id === id)) return false;
+    if (S.ph !== 'lobby' || S.p.length >= gameOf(S).max || S.p.some(p => p.id === id)) return false;
     const P = { id, n: String(n || 'Player').slice(0, 14), hu: hu | 0, av: freeAvatar(S, av == null ? -1 : av), bot: bot ? 1 : 0, away: 0, h: [], b: [], s: [] };
     if (bot) { P.lv = lv == null ? 1 : lv; P.lv = botLevel(P); }
     S.p.push(P);
@@ -186,9 +226,12 @@
   function start(S) {
     if (S.ph !== 'lobby' && S.ph !== 'over') return 'Game already running';
     if (S.p.length < 2) return 'Need at least 2 players';
-    S.p.forEach(p => { p.h = []; p.b = []; p.s = []; });
-    S.deck = shuffle(D.map(d => d.id)); S.disc = []; S.pend = null; S.win = -1; S.plays = 0;
-    S.ph = 'roll'; S.turn = 0;
+    const G = gameOf(S); if (S.p.length > G.max) return G.name + ' is for up to ' + G.max + ' players';
+    S.p.forEach(p => { p.h = []; p.b = []; p.s = []; p.k = [0, 0, 0, 0, 0]; });
+    if (G === GAMES.deal && !S.old) S.dk = 2; else delete S.dk;
+    S.deck = shuffle(deckOf(G.id)); S.draw = 0; S.x = null; S.disc = []; S.pend = null; S.win = -1; S.plays = 0;
+    S.gid = Math.random().toString(36).slice(2, 10); S.fp = -1;
+    S.ph = 'roll'; S.turn = 0; S.dir = 1; S.skips = {}; useDeck(S);
     S.roll = { need: S.p.map((_, i) => i), r: {}, round: 1, tie: [] };
     log(S, 'New game! Roll the die to see who goes first', -1, 'start');
     return null;
@@ -209,9 +252,10 @@
         R.need = top; R.r = {}; R.round++;
       } else {
         const w = top[0];
-        S.p.forEach((p, i) => draw(S, i, 5));
-        S.ph = 'play'; S.turn = w; S.roll = null;
+        S.ph = 'play'; S.turn = w; S.roll = null; S.fp = w;
         log(S, S.p[w].n + ' rolled highest and goes first!', w, 'first', hi);
+        if (gameOf(S).deal) { gameOf(S).deal(S, w); return null; }
+        S.p.forEach((p, i) => draw(S, i, 5));
         beginTurn(S);
       }
     }
@@ -219,10 +263,13 @@
   }
   function rollWaiting(S) { return S.ph === 'roll' && S.roll ? S.roll.need.filter(i => S.roll.r[i] == null) : []; }
   function beginTurn(S) {
-    const p = S.p[S.turn]; S.plays = 0;
+    const p = S.p[S.turn]; S.plays = 0; kAdd(S, p, 0, 1);
     const n = draw(S, S.turn, p.h.length ? 2 : 5);
     log(S, p.n + ' draws ' + n, S.turn, 'turn');
   }
+  // per-seat stat counters for the profile stats: [turns, collected $M, paid $M, steals, nopes]
+  // bot simulations (S._sim) share these arrays with the real game, so they never count
+  function kAdd(S, p, i, v) { if (!p || S._sim) return; if (!Array.isArray(p.k)) p.k = [0, 0, 0, 0, 0]; p.k[i] += v; }
   function checkWin(S) {
     if (S.ph !== 'play') return;
     const order = S.p.map((_, i) => (S.turn + i) % S.p.length);
@@ -235,7 +282,7 @@
     after.forEach(c => { if (!before.includes(c)) log(S, S.p[pi].n + ' completes the ' + COL[c].n + ' set!', pi, 'set', c); });
   }
 
-  const PEND_WORD = { pay: 'pay', sly: 'Swipe', swap: 'Swap', brk: 'Hostile Takeover' };
+  const PEND_WORD = { pay: 'pay', sly: 'Swipe', swap: 'Swap', brk: 'Hostile Takeover', pick: 'Pickpocket', skip: 'Skip' };
 
   // ---------- actions ----------
   // returns error string or null; mutates S
@@ -243,8 +290,10 @@
     if (!m || typeof m !== 'object') return 'Bad move';
     const P = S.p[pi];
     if (!P) return 'Not a player';
+    if (!S._sim) useDeck(S);
     if (S.ph === 'roll') return m.k === 'roll' ? rollDie(S, pi) : 'Roll the die first';
     if (S.ph !== 'play') return 'Game is not running';
+    if (gameOf(S).apply) return gameOf(S).apply(S, pi, m);
     if (m.k === 'no' || m.k === 'ok') return respond(S, pi, m);
     if (S.turn !== pi) return 'Not your turn';
     if (S.pend) return 'Waiting for others to respond';
@@ -279,10 +328,17 @@
       ds.forEach(id => { P.h.splice(P.h.indexOf(id), 1); S.disc.push(id); });
       log(S, P.n + ' discards ' + over, pi, 'disc');
     }
-    S.turn = (S.turn + 1) % S.p.length;
+    S.turn = nextSeat(S, S.turn);
+    // Skip cards: a skipped player's turn passes straight on. With 2 players that means you go again.
+    for (let guard = 0; S.skips && S.skips[S.turn] > 0 && guard < 20; guard++) {
+      S.skips[S.turn]--; log(S, S.p[S.turn].n + ' is skipped!', S.turn, 'skipped');
+      S.turn = nextSeat(S, S.turn);
+    }
     beginTurn(S);
     return null;
   }
+  // the seat after `i` in the current direction of play
+  function nextSeat(S, i) { const n = S.p.length, d = S.dir === -1 ? -1 : 1; return ((i + d) % n + n) % n; }
 
   function play(S, pi, m) {
     const P = S.p[pi]; const id = m.id | 0; const d = D[id];
@@ -373,6 +429,21 @@
       log(S, P.n + ' attempts a Hostile Takeover of ' + T.n + '’s ' + COL[s.c].n + ' set!', pi, 'brk');
       return null;
     }
+    if (a === 'pick') {
+      if (!validTarget()) return 'Pick a player';
+      if (!T.h.length) return T.n + ' has no cards in hand';
+      discard(); S.plays++;
+      S.pend = { k: 'pick', by: pi, card: id, tg: [{ p: tp, n: 0, turn: 't', done: 0 }] };
+      log(S, P.n + ' tries to pickpocket ' + T.n, pi, 'pick');
+      return null;
+    }
+    if (a === 'skip') {
+      const nx = nextSeat(S, pi);
+      discard(); S.plays++;
+      S.pend = { k: 'skip', by: pi, card: id, tg: [{ p: nx, n: 0, turn: 't', done: 0 }] };
+      log(S, P.n + ' plays Skip on ' + S.p[nx].n, pi, 'skip');
+      return null;
+    }
     return 'Unknown card';
   }
 
@@ -393,7 +464,7 @@
       const nid = P.h.find(id => D[id].t === 'a' && D[id].a === 'no');
       if (nid == null) return 'You have no Nope! card';
       P.h.splice(P.h.indexOf(nid), 1); S.disc.push(nid);
-      t.n++; t.turn = t.turn === 't' ? 'a' : 't';
+      t.n++; t.turn = t.turn === 't' ? 'a' : 't'; kAdd(S, P, 4, 1);
       log(S, P.n + ' says Nope!' + (t.n > 1 ? ' (again!)' : ''), pi, 'no');
       return null;
     }
@@ -425,7 +496,7 @@
         if (where === 'b' || where === 'bh' || where === 'bt') A.b.push(id);
         else if (where === 's') A.s.push({ c: bestColor(A, id), k: [id], h: null, t: null });
       });
-      normalize(T); normalize(A);
+      normalize(T); normalize(A); if (sum) { kAdd(S, A, 1, sum); kAdd(S, T, 2, sum); }
       log(S, T.n + (ids.length ? ' pays $' + sum + 'M to ' + A.n : ' has nothing to pay ' + A.n), t.p, 'paid', pd.by);
       return null;
     }
@@ -433,7 +504,7 @@
       if (!setOf(T, pd.tc) || inFullSet(T, pd.tc)) { log(S, 'The Swipe fizzles', t.p, 'cancel'); return null; }
       const c = setOf(T, pd.tc).c, tcN = propName(T, pd.tc); removeCard(T, pd.tc); normalize(T);
       addProp(A, pd.tc, D[pd.tc].cs ? (D[pd.tc].cs.includes(c) ? c : bestColor(A, pd.tc)) : D[pd.tc].c);
-      log(S, A.n + ' swipes ' + tcN + ' from ' + T.n, pd.by, 'stole');
+      log(S, A.n + ' swipes ' + tcN + ' from ' + T.n, pd.by, 'stole'); kAdd(S, A, 3, 1);
       return null;
     }
     if (pd.k === 'swap') {
@@ -442,14 +513,29 @@
       removeCard(T, pd.tc); removeCard(A, pd.mc); normalize(T); normalize(A);
       addProp(A, pd.tc, D[pd.tc].cs ? (D[pd.tc].cs.includes(tcC) ? tcC : bestColor(A, pd.tc)) : D[pd.tc].c);
       addProp(T, pd.mc, D[pd.mc].cs ? (D[pd.mc].cs.includes(mcC) ? mcC : bestColor(T, pd.mc)) : D[pd.mc].c);
-      log(S, A.n + ' swaps ' + mcN + ' for ' + T.n + '’s ' + tcN, pd.by, 'stole');
+      log(S, A.n + ' swaps ' + mcN + ' for ' + T.n + '’s ' + tcN, pd.by, 'stole'); kAdd(S, A, 3, 1);
       return null;
     }
     if (pd.k === 'brk') {
       const si = T.s.findIndex(s => s.k.includes(pd.key) && isFull(s));
       if (si < 0) { log(S, 'The takeover fizzles', t.p, 'cancel'); return null; }
       const s = T.s.splice(si, 1)[0]; A.s.push(s); normalize(A); normalize(T);
-      log(S, A.n + ' takes over ' + T.n + '’s ' + COL[s.c].n + ' set!', pd.by, 'stole');
+      log(S, A.n + ' takes over ' + T.n + '’s ' + COL[s.c].n + ' set!', pd.by, 'stole'); kAdd(S, A, 3, 1);
+      return null;
+    }
+    if (pd.k === 'pick') {
+      if (!T.h.length) { log(S, 'The Pickpocket comes up empty', t.p, 'cancel'); return null; }
+      if (S._sim) {
+        // a simulation can't know which card it would get: the thief gains one unknown card
+        T.h.splice(Math.floor(Math.random() * T.h.length), 1); A.hx = (A.hx || 0) + 1; return null;
+      }
+      const id = T.h.splice(Math.floor(Math.random() * T.h.length), 1)[0]; A.h.push(id);
+      log(S, A.n + ' pickpockets a card from ' + T.n, pd.by, 'picked', { c: id, t: t.p }); kAdd(S, A, 3, 1);
+      return null;
+    }
+    if (pd.k === 'skip') {
+      S.skips = S.skips || {}; S.skips[t.p] = (S.skips[t.p] || 0) + 1;
+      log(S, T.n + ' will lose their next turn', t.p, 'skipset');
       return null;
     }
     return 'Bad pending';
@@ -490,7 +576,7 @@
       const w = waiting(S).find(x => x.who === pi); if (!w) return null;
       const pd = S.pend, t = w.t;
       if (t.turn === 't') {
-        const big = pd.k === 'brk' || pd.k === 'sly' || pd.k === 'swap' || (t.amt >= 4 && assetTotal(P) > 0);
+        const big = pd.k === 'brk' || pd.k === 'sly' || pd.k === 'swap' || (pd.k === 'skip' && fullColors(P).length >= 2) || (t.amt >= 4 && assetTotal(P) > 0);
         if (hasNo(P) && big) return { k: 'no', tgi: w.tgi };
         return { k: 'ok', tgi: w.tgi, pay: pd.k === 'pay' ? choosePay(S, pi, t.amt) : [] };
       }
@@ -533,6 +619,11 @@
         opp.forEach(i => S.p[i].s.forEach(s => { if (!isFull(s)) s.k.forEach(id => { const mine = P.s.some(x => x.c === s.c && !isFull(x)); const v = D[id].v + (mine ? 5 : 0); if (v > bv) { bv = v; best = { tp: i, tc: id }; } }); }));
         if (best) return { k: 'play', id: act('sly')[0], tp: best.tp, tc: best.tc };
       }
+      // 5b pickpocket whoever holds the most cards
+      if (act('pick').length) {
+        const tp = opp.filter(i => S.p[i].h.length).sort((a, b) => S.p[b].h.length - S.p[a].h.length)[0];
+        if (tp != null) return { k: 'play', id: act('pick')[0], tp };
+      }
       // 6 rent
       const rents = of(d => d.t === 'r');
       if (rents.length) {
@@ -559,6 +650,8 @@
         }); }));
         if (best) return { k: 'play', id: act('swap')[0], tp: best.tp, tc: best.tc, mc: best.mc };
       }
+      // 8b skip the next player when they are close to winning
+      if (act('skip').length && (fullColors(S.p[nextSeat(S, pi)]).length >= 2 || S.p.length === 2)) return { k: 'play', id: act('skip')[0] };
       // 9 bank
       const money = of(d => d.t === 'm').sort((a, b) => D[b].v - D[a].v);
       if (money.length) return { k: 'play', id: money[0], as: 'bank' };
@@ -595,7 +688,8 @@
     return Object.assign({}, S, {
       p: S.p.map(P => Object.assign({}, P, { h: P.h.slice(), b: P.b.slice(), s: P.s.map(s => ({ c: s.c, k: s.k.slice(), h: s.h, t: s.t })) })),
       deck: [], disc: [], log: [], roll: null, ack: {},
-      pend: S.pend ? JSON.parse(JSON.stringify(S.pend)) : null, _adj: S._adj || 0,
+      pend: S.pend ? JSON.parse(JSON.stringify(S.pend)) : null, _adj: S._adj || 0, _sim: 1,
+      skips: Object.assign({}, S.skips || {}),
     });
   }
   // a scratch copy of one player's table, for what-if checks
@@ -609,9 +703,9 @@
     const seen = S.disc.concat(P.h);
     return {
       pool: Math.max(1, pool),
-      nopes: Math.max(0, 3 - countIn(seen, isA('no'))),
-      steals: Math.max(0, 7 - countIn(seen, d => d.t === 'a' && (d.a === 'sly' || d.a === 'swap'))),
-      takeovers: Math.max(0, 2 - countIn(seen, isA('brk'))),
+      nopes: Math.max(0, COPIES('no') - countIn(seen, isA('no'))),
+      steals: Math.max(0, COPIES('sly') + COPIES('swap') - countIn(seen, d => d.t === 'a' && (d.a === 'sly' || d.a === 'swap'))),
+      takeovers: Math.max(0, COPIES('brk') - countIn(seen, isA('brk'))),
     };
   }
   // chance that a player holding n hidden cards has at least one of k copies in a pool of size N
@@ -656,6 +750,8 @@
       case 'sly': return 3; case 'swap': return 2.4; case 'debt': return 2.6;
       case 'bday': return 0.8 + 0.6 * nOpp; case 'go': return 2.2; case 'dbl': return 1.2;
       case 'house': case 'hotel': return P.s.some(s => isFull(s) && !NOBUILD[s.c]) ? 2.2 : 1;
+      case 'pick': return S.p.some((Q, i) => i !== pi && Q.h.length) ? 2.6 : 1.4;
+      case 'skip': return 2.8;
     }
     return d.v * 0.5;
   }
@@ -666,8 +762,17 @@
     let mine = tableScore(P, cfg.risk ? ctx.risk : 0) + bankVal(bankTotal(P), cfg.shield);
     const hv = P.h.map(id => handCardVal(S, me, id, ctx)).sort((a, b) => b - a);
     hv.slice(0, 7).forEach(v => { mine += v; });
+    // cards a simulation knows are in hand but not which (Pickpocket), at the value of an average draw
+    if (P.hx) mine += Math.min(P.hx, Math.max(0, 7 - Math.min(7, hv.length))) * 2.2;
+    const sk = S.skips || {};
+    if (sk[me] > 0) mine -= 9 * sk[me];
     const opp = [];
-    S.p.forEach((Q, i) => { if (i !== me) opp.push(tableScore(Q, 0) + bankVal(bankTotal(Q), 8) * 0.6 + Q.h.length * 1.1); });
+    S.p.forEach((Q, i) => {
+      if (i === me) return;
+      let v = tableScore(Q, 0) + bankVal(bankTotal(Q), 8) * 0.6 + (Q.h.length + (Q.hx || 0)) * 1.1;
+      if (sk[i] > 0) v -= (6 + 0.12 * v) * sk[i]; // a lost turn hurts more the closer they are to winning
+      opp.push(v);
+    });
     let lead = 0, sum = 0; opp.forEach(v => { lead = Math.max(lead, v); sum += v; });
     const rest = opp.length > 1 ? (sum - lead) / (opp.length - 1) : 0;
     return mine - cfg.lead * lead - cfg.rest * rest + (S._adj || 0);
@@ -710,6 +815,8 @@
         });
         else if (d.a === 'debt') opp.forEach(tp => { if (assetTotal(S.p[tp]) > 0) push(key + tp, { k: 'play', id, tp }); });
         else if (d.a === 'bday') { if (opp.some(i => assetTotal(S.p[i]) > 0)) push(key, { k: 'play', id }); }
+        else if (d.a === 'pick') opp.forEach(tp => { if (S.p[tp].h.length) push(key + tp, { k: 'play', id, tp }); });
+        else if (d.a === 'skip') push(key, { k: 'play', id });
         else if (d.a === 'brk') opp.forEach(tp => S.p[tp].s.forEach((s, si) => { if (isFull(s)) push(key + tp + '/' + si, { k: 'play', id, tp, si }); }));
         else if (d.a === 'sly') opp.forEach(tp => S.p[tp].s.forEach(s => { if (!isFull(s)) s.k.forEach(tc => push(key + tc, { k: 'play', id, tp, tc })); }));
         else if (d.a === 'swap') {
@@ -849,7 +956,9 @@
 
   function botMove(S, pi) {
     const P = S.p[pi]; if (!P) return null;
+    if (!S._sim) useDeck(S);
     const lv = botLevel(P);
+    if (S.ph === 'play' && gameOf(S).bot) return gameOf(S).bot(S, pi, lv);
     if (!lv) return easyMove(S, pi);
     if (S.ph === 'roll') return rollWaiting(S).includes(pi) ? { k: 'roll' } : null;
     if (S.ph !== 'play') return null;
@@ -868,7 +977,19 @@
     return { k: 'end', disc: discardPick(S, pi, ctx) };
   }
 
-  const API = { COL, CK, ACT, D, NOBUILD, cardName, propName, shuffle, isFull, fullColors, bankTotal, setOf, inFullSet, rentFor, payables, assetTotal, normalize,
-    newGame, addPlayer, freeAvatar, NAV, start, apply, waiting, rollWaiting, botMove, choosePay, PEND_WORD, LV, botLevel, easyMove, _CFG: CFG };
+  // What one seat is allowed to see: its own hand, everything face up, and only the size of the draw pile and of
+  // everyone else's hand (hidden cards are -1). seat -1 is a spectator. Used by the game server for each player.
+  function viewFor(S, seat) {
+    const V = JSON.parse(JSON.stringify(S));
+    V.p.forEach((P, i) => { if (i !== seat) P.h = P.h.map(() => -1); });
+    V.deck = V.deck.map(() => -1);
+    const me = seat >= 0 && S.p[seat] ? seat : -9;
+    // a pickpocketed card is named only to the thief and the victim
+    V.log.forEach(e => { if (e.k === 'picked' && e.x && typeof e.x === 'object' && e.p !== me && e.x.t !== me) e.x = { c: -1, t: e.x.t }; });
+    delete V.ack; V.seat = seat;
+    return V;
+  }
+  const API = { GAMES, gameOf, deckOf, LCOL, LACT, BSUIT, BRANK, log, COL, CK, ACT, D, NOBUILD, cardName, propName, shuffle, isFull, fullColors, bankTotal, setOf, inFullSet, rentFor, payables, assetTotal, normalize,
+    newGame, addPlayer, freeAvatar, NAV, start, apply, waiting, rollWaiting, botMove, nextSeat, CLASSIC, ALT, useDeck, viewFor, choosePay, PEND_WORD, LV, botLevel, easyMove, _CFG: CFG };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.DE = API;
 })(typeof window !== 'undefined' ? window : globalThis);

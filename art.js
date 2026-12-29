@@ -6,7 +6,7 @@
   const FD = '"Lilita One", "Arial Black", sans-serif';
   const FT = '"Nunito", "Segoe UI", Arial, sans-serif';
   const MONEY = { 1: ['#e9dcc0', '#8a6d3b'], 2: ['#f3c4cf', '#a8334f'], 3: ['#cfe8c4', '#2f7a2c'], 4: ['#c4def3', '#21609c'], 5: ['#dcc9f0', '#5b3b93'], 10: ['#f6d48a', '#9a5b05'] };
-  const ACOL = { brk: '#1d1a3a', no: '#c62828', sly: '#2b6cb0', swap: '#00897b', debt: '#5d4037', bday: '#d81b60', go: '#2e7d32', house: '#388e3c', hotel: '#b71c1c', dbl: '#ef6c00' };
+  const ACOL = { brk: '#1d1a3a', no: '#c62828', sly: '#2b6cb0', swap: '#00897b', debt: '#5d4037', bday: '#d81b60', go: '#2e7d32', house: '#388e3c', hotel: '#b71c1c', dbl: '#ef6c00', pick: '#6a1b9a', skip: '#37474f' };
 
   function rr(x, y, w, h, r, g) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
   function lum(hex) { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114); }
@@ -57,10 +57,15 @@
     coins(g, x, y, s) { for (let i = 0; i < 4; i++) { g.beginPath(); g.ellipse(x - s * .3 + (i % 2) * s * .1, y + s * .55 - i * s * .32, s * .7, s * .22, 0, 0, 7); g.fill(); g.stroke(); } },
     house(g, x, y, s) { g.beginPath(); g.moveTo(x - s, y); g.lineTo(x, y - s * .9); g.lineTo(x + s, y); g.closePath(); g.fill(); g.fillRect(x - s * .7, y - 2, s * 1.4, s * .9); },
     hotel(g, x, y, s) { g.fillRect(x - s * .8, y - s, s * 1.6, s * 1.9); g.save(); g.globalCompositeOperation = 'destination-out'; for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) g.fillRect(x - s * .6 + c * s * .45, y - s * .8 + r * s * .42, s * .25, s * .25); g.restore(); },
+    // a card being lifted out of a pocket
+    pocket(g, x, y, s) { g.beginPath(); g.moveTo(x - s * .85, y - s * .1); g.lineTo(x + s * .85, y - s * .1); g.lineTo(x + s * .7, y + s * .75); g.quadraticCurveTo(x, y + s * 1.05, x - s * .7, y + s * .75); g.closePath(); g.fill(); g.save(); g.translate(x + s * .15, y - s * .45); g.rotate(.35); rr(-s * .32, -s * .5, s * .64, s * .9, 5, g); g.lineWidth = s * .12; g.stroke(); g.restore(); },
+    // fast-forward arrows past a bar
+    skip(g, x, y, s) { [-1, 0].forEach(i => { g.beginPath(); g.moveTo(x + i * s * .75 - s * .2, y - s * .6); g.lineTo(x + i * s * .75 + s * .5, y); g.lineTo(x + i * s * .75 - s * .2, y + s * .6); g.closePath(); g.fill(); }); g.fillRect(x + s * .55, y - s * .6, s * .22, s * 1.2); },
     x2(g, x, y, s) { g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = (s * 1.4) + 'px ' + FD; g.fillText('×2', x, y + 4); },
   };
-  const AICON = { brk: 'crown', no: 'stop', sly: 'hand', swap: 'swap', debt: 'case', bday: 'balloon', go: 'coins', house: 'house', hotel: 'hotel', dbl: 'x2' };
+  const AICON = { brk: 'crown', no: 'stop', sly: 'hand', swap: 'swap', debt: 'case', bday: 'balloon', go: 'coins', house: 'house', hotel: 'hotel', dbl: 'x2', pick: 'pocket', skip: 'skip' };
 
+  const faces = {};
   function drawFace(id, cv) {
     const d = D[id]; const g = cv.getContext('2d');
     g.save(); g.scale(cv.width / W, cv.height / H);
@@ -121,7 +126,8 @@
       g.font = '17px ' + FT; g.fillStyle = '#3a3630';
       wrap(g, d.multi ? 'Charge ONE player rent for any color you own.' : 'All players pay you rent for ' + COL[cs[0]].n + ' or ' + COL[cs[1]].n + '.', W / 2, 310, W - 70, 22);
       g.font = '14px ' + FT; g.fillStyle = '#7a7366'; g.fillText('ACTION CARD', W / 2, H - 34);
-    } else {
+    } else if (faces[d.t]) faces[d.t](g, d);   // the other games' cards (faces.js)
+    else {
       const A = ACT[d.a]; const col = ACOL[d.a];
       base(g, col);
       g.fillStyle = 'rgba(255,255,255,.09)';
@@ -155,7 +161,7 @@
   }
 
   // caches: key -> canvas/dataURL
-  const keyOf = id => { const d = D[id]; return d.t === 'p' ? 'p' + id : d.t + (d.v) + (d.a || '') + (d.cs ? d.cs.join('') : ''); };
+  const keyOf = id => { const d = D[id]; return d.t === 'p' || d.t === 'b' ? 'p' + id : d.t === 'u' ? 'u' + d.c + d.k + d.v : d.t + (d.v) + (d.a || '') + (d.cs ? d.cs.join('') : ''); };
   const cvCache = {}, urlCache = {};
   function faceCanvas(id, scale) {
     const k = keyOf(id) + '@' + (scale || 1);
@@ -169,5 +175,5 @@
   function backURL() { if (!backUrl) backUrl = backCanvas().toDataURL('image/png'); return backUrl; }
   function reset() { for (const k in cvCache) delete cvCache[k]; for (const k in urlCache) delete urlCache[k]; backCv = null; backUrl = null; }
 
-  window.ART = { W, H, faceCanvas, backCanvas, faceURL, backURL, keyOf, reset, MONEY, ACOL };
+  window.ART = { W, H, faceCanvas, backCanvas, faceURL, backURL, keyOf, reset, MONEY, ACOL, faces, draw: { base, rr, fit, wrap, FD, FT } };
 })();

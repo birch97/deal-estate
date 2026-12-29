@@ -2,37 +2,65 @@
 (function () {
   'use strict';
   const DE = window.DE, ART = window.ART;
-  const { D, COL, ACT, cardName, rentFor, isFull, fullColors, bankTotal, payables, waiting, NOBUILD } = DE;
+  const { D, COL, ACT, cardName, rentFor, isFull, fullColors, bankTotal, payables, waiting, NOBUILD, GAMES, LCOL, BSUIT } = DE;
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const HUES = [4, 28, 48, 140, 190, 215, 265, 320];
+  const HUES = COLORS.LIST.map(c => c.id);   // seat colors (sounds.js); the first eight are the easiest to tell apart, so bots and new players get those
   const BOTS = ['Penny', 'Rex', 'Mabel', 'Otto', 'Ivy', 'Duke', 'Juno'];
   const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
   const ss = { get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) { } } };
   const rid = n => { const a = 'abcdefghijkmnpqrstuvwxyz23456789'; let s = ''; for (let i = 0; i < n; i++) s += a[Math.random() * a.length | 0]; return s; };
-  const hsl = h => 'hsl(' + (h | 0) + ' 72% 52%)';
+  const hsl = h => COLORS.css(h);
   const money = v => '$' + v + 'M';
-  // Player names are the only text players share. Keep them clean (App Store guideline 1.2).
-  const BADW = /(f+u+c+k|sh[i1]+t|b[i1]+tch|c+u+n+t|d[i1]+ck|c[o0]ck|pu+ss+y|wh[o0]re|sl+u+t|n[i1]+gg|f+a+g|r+e+t+a+r+d|ass+h|bastard|porn|rape|nazi|hitler|kys|tits|penis|vagina)/i;
-  const cleanName = n => { n = String(n || '').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 14); return !n ? 'Player' : BADW.test(n.replace(/[\s._\-*0-9]/g, '') ) || BADW.test(n) ? 'Player' : n; };
+  // Name and chat filter (App Store guideline 1.2). Words are checked one at a time so real names that only contain
+  // a bad word (Hancock, Dickens, Grapefruit, Scunthorpe) stay as they are. Roots that are never part of a normal
+  // word are also caught inside longer words, and letters spaced out ("f u c k") or swapped for digits count too.
+  const BAD_IN = /(f+u+c+k|n[i1]+gg|b[i1]+tch|wh[o0]re|p[o0]rn|h[i1]tl[e3]r|bastard|vagina|penis|r+e+t+a+r+d)/;
+  const BAD_WORD = /^(sh[i1]+t+(s|ty|ter|head|face|hole)?|d[i1]+ck(s|head|face|hole)?|c[o0]ck(s|sucker)?|c+u+n+t+(s|y)?|pu+ss+(y|ies)|sl+u+t+(s|ty)?|f+a+g+(s|got|gots|gy)?|rap(e|ed|es|ist|ists)|t[i1]ts?|t[i1]tt(y|ies)|ass+(es|hole|holes|hat|face|wipe)?|kys|naz[i1]s?|twat(s)?|wank(er|ers)?)$/;
+  const LEET = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i' };
+  const words = t => {
+    const low = String(t).toLowerCase().replace(/[0134578@$!]/g, c => LEET[c]);
+    const ws = low.split(/[^a-z\u00c0-\u024f]+/).filter(Boolean);
+    // runs of single letters ("f u c k", "d.i.c.k") are read as one word
+    const out = []; let run = '';
+    ws.forEach(w => { if (w.length === 1) run += w; else { if (run.length > 1) out.push(run); run = ''; out.push(w); } });
+    if (run.length > 1) out.push(run);
+    return out;
+  };
+  const isBadWord = w => BAD_WORD.test(w) || BAD_IN.test(w);
+  // letters spelled out one by one are deliberate, so there a bad word counts anywhere in the run
+  const BAD_ANY = new RegExp(BAD_WORD.source.slice(1, -1));
+  const hasBad = t => words(t).some(isBadWord) || BAD_IN.test(String(t).toLowerCase().replace(/[\s._\-*]/g, '').replace(/[0134578@$!]/g, c => LEET[c]));
+  // Player names are the only text players share. Keep them clean.
+  const cleanName = n => { n = String(n || '').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 14); return !n || hasBad(n) ? 'Player' : n; };
   const kicked = new Set();
-  // Chat text: same word list. A flagged word (also spelled with dots, digits or spaces between letters) becomes asterisks.
-  const SEP = /[\s._\-*0-9]/g;
+  // Chat text: same word list. A flagged word, or letters spaced out to spell one, becomes asterisks.
   const cleanChat = t => {
-    t = String(t || '').replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
-    t = t.replace(/(?:^|\b)(?:\S[\s._*-]+){2,}\S(?=\s|$)/g, m => BADW.test(m.replace(SEP, '')) && m.replace(SEP, '').length <= 12 ? '*'.repeat(m.length) : m);
-    return t.split(/(\s+)/).map(w => BADW.test(w) || BADW.test(w.replace(SEP, '')) ? '*'.repeat(w.length) : w).join('');
+    t = String(t || '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    t = t.replace(/(?:^|\b)(?:\S[\s._*-]+){2,}\S(?=\s|$)/g, m => { const j = m.replace(/[\s._*-]/g, ''); return j.length <= 12 && words(j).some(w => isBadWord(w) || BAD_ANY.test(w)) ? '*'.repeat(m.length) : m; });
+    return t.split(/(\s+)/).map(w => w.trim() && words(w).some(isBadWord) ? '*'.repeat(w.length) : w).join('');
   };
 
-  let myPid = ss.get('de-pid'); if (!myPid) { myPid = rid(10); ss.set('de-pid', myPid); }
+  const SAVE_KEY = 'de-save-';
+  // The player id lasts across app restarts (localStorage), so a player whose app was closed gets their seat back.
+  // A second tab open at the same time gets an id of its own, so two tabs never fight over one seat.
+  let myPid = (() => {
+    let tab = ss.get('de-pid'); if (tab) return tab;
+    let id = ls.get('de-pid'); if (!id) { id = rid(10); ls.set('de-pid', id); }
+    let live = null; try { live = JSON.parse(ls.get('de-pid-live') || 'null'); } catch (e) { }
+    if (live && live.id === id && Date.now() - live.t < 4000) { tab = rid(10); ss.set('de-pid', tab); return tab; }
+    return id;
+  })();
+  if (myPid === ls.get('de-pid')) { const beat = () => ls.set('de-pid-live', JSON.stringify({ id: myPid, t: Date.now() })); beat(); setInterval(beat, 1500); addEventListener('pagehide', () => ls.set('de-pid-live', '')); }
   let myName = ls.get('de-name') || '';
-  let myHue = +(ls.get('de-hue') || HUES[Math.random() * HUES.length | 0]);
-  let myAv = ls.get('de-av') != null ? +ls.get('de-av') : (Math.random() * 5 | 0);
-  const avImg = i => { const t = window.AV ? AV.thumbnails() : []; return t[i | 0] || ''; };
+  let myHue = +(ls.get('de-hue') || HUES[Math.random() * 8 | 0]);
+  let myAv = ls.get('de-av') != null ? +ls.get('de-av') : (Math.random() * 10 | 0);
+  const avImg = i => window.AV ? AV.thumb(i | 0) : '';
   let S = null, mode = 'menu', code = null, botN = +(ls.get('de-bots') || 2), botLv = Math.max(0, Math.min(2, +(ls.get('de-lv') ?? 1) || 0));
   const LV_HINT = ['Plays fast and loose. Good for learning the cards.', 'Plans each play, pays smart and saves Nope! for big hits.', 'Plans whole turns, guards its properties, counts cards and hunts the leader.'];
   let lastLogN = 0, prevHand = new Set(), lastErrN = 0;
   const seat = () => S ? S.p.findIndex(p => p.id === myPid) : -1;
+  if (/[?&]e2e=1/.test(location.search)) window.__de = { S: () => S, seat: () => seat(), send: m => send(m) };   // browser tests only
   const isHost = () => mode === 'host' || mode === 'local';
   // Quick Play: qp is the search / countdown / joining state shown on the #qp screen; S.qp marks a Quick Play game.
   const QPC = Object.assign({ countdownSec: 12, tableSize: 4, botLevel: 'medium', dropTakeoverSec: 10, botsAfterSec: 20 }, (window.DE_CONFIG || {}).quickPlay || {});
@@ -57,6 +85,7 @@
     play(k) {
       if (!this.on || !this.ctx) return;
       try {
+        if (SOUNDS.play(this.ctx, this.pack || LOADOUT.get('sounds'), k)) return;   // sounds.js; the classic pack is below
         switch (k) {
           case 'card': case 'prop': case 'move': this.noise(0.12, 0.35, 3000); break;
           case 'tap': this.tone(660, 0.06, 'triangle', 0.06); break;
@@ -65,7 +94,7 @@
           case 'set': [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.28, 'triangle', 0.12, i * 0.09)); break;
           case 'win': [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.35, 'triangle', 0.14, i * 0.13)); break;
           case 'no': this.tone(180, 0.35, 'sawtooth', 0.08, 0, 90); break;
-          case 'stole': case 'brk': case 'sly': case 'swap': this.noise(0.35, 0.3, 900); this.tone(700, 0.3, 'sine', 0.08, 0, 200); break;
+          case 'stole': case 'brk': case 'sly': case 'swap': case 'pick': case 'picked': case 'skip': case 'skipped': this.noise(0.35, 0.3, 900); this.tone(700, 0.3, 'sine', 0.08, 0, 200); break;
           case 'turn': this.tone(880, 0.18, 'sine', 0.1); this.tone(1175, 0.3, 'sine', 0.1, 0.12); break;
           case 'go': case 'draw': this.noise(0.08, 0.3, 3500); this.noise(0.08, 0.3, 3500, 0.1); break;
           case 'build': this.tone(392, .1, 'square', .06); this.tone(523, .2, 'square', .06, .08); break;
@@ -89,24 +118,38 @@
     clearTimeout(timer); NET.room = r; NET.failed = !r; updateNetNote();
   }
   async function joinNet(c) {
+    ls.set('de-last-room', JSON.stringify({ c, t: Date.now() }));
     let nr = null;
     try { nr = await NET.room.join('de-' + c.toLowerCase()); } catch (e) { nr = null; }
     NET.nr = nr || NET.room; NET.peers = []; NET.joinedAt = Date.now(); NET.hostSeen = Date.now();
     NET.unsub.push(NET.nr.onPeers(onPeers, err => toast('Connection problem (' + (err && err.code) + ')', 'err')));
-    NET.fcSent = myFc(); setPres({ pid: myPid, name: myName, hue: myHue, av: myAv, rc: c, act: [], st: null, chat: [], fc: NET.fcSent });
+    NET.fcSent = myFc(); setPres({ pid: myPid, name: myName, hue: myHue, av: myAv, rc: c, act: [], st: null, chat: [], emo: [], lo: myLo(), fc: NET.fcSent, gv: 2 });
   }
   const myFc = () => (window.SOCIAL && SOCIAL.signedIn && SOCIAL.me && SOCIAL.me.code) || null;
-  function setPres(p) { if (NET.nr) NET.nr.presence(p).catch(e => console.warn('presence', e)); }
+  // Version 1.0 of the app knows only Deal Estate and would try to draw any game it finds under `st`, so a running game
+  // of another kind goes under `sg`, which it never reads. gv: 2 marks players whose app has all the games.
+  // It also stops on a character it doesn't know in a lobby, so a lobby names one of its five (av) next to the real one (a2).
+  function setPres(p) {
+    if (p.st && p.st.ph === 'lobby' && p.st.p.some(P => P.av > 4)) p = Object.assign({}, p, { st: Object.assign({}, p.st, { p: p.st.p.map(P => P.av > 4 ? Object.assign({}, P, { av: P.av % 5, a2: P.av }) : P) }) });
+    if ('st' in p) p = p.st && p.st.ph !== 'lobby' && gid(p.st) !== 'deal' ? Object.assign({}, p, { st: null, sg: p.st }) : Object.assign({}, p, { sg: null });
+    if (NET.nr) NET.nr.presence(p).catch(e => console.warn('presence', e));
+  }
+  function fromV2(p) {
+    let st = p.presence.st || p.presence.sg;
+    if (st && Array.isArray(st.p) && st.p.some(P => P && P.a2)) st = Object.assign({}, st, { p: st.p.map(P => P && P.a2 ? Object.assign({}, P, { av: P.a2 | 0, a2: undefined }) : P) });
+    return st === p.presence.st ? p : Object.assign({}, p, { presence: Object.assign({}, p.presence, { st }) });
+  }
+  const onV1 = pid => { const q = NET.peers.find(x => x.presence.pid === pid); return !!q && !q.presence.gv; };
   async function leaveNet() {
     NET.unsub.forEach(f => { try { f(); } catch (e) { } }); NET.unsub = [];
-    if (NET.nr) { const nr = NET.nr; NET.nr = null; try { await nr.presence({ rc: null, st: null, act: null, chat: null }); } catch (e) { } if (nr !== NET.room && nr.leave) nr.leave().catch(() => { }); }
-    NET.peers = []; NET.acts = []; NET.quit.clear();
+    if (NET.nr) { const nr = NET.nr; NET.nr = null; try { await nr.presence({ rc: null, st: null, act: null, chat: null, emo: null }); } catch (e) { } if (nr !== NET.room && nr.leave) nr.leave().catch(() => { }); }
+    NET.peers = []; NET.acts = []; NET.quit.clear(); NET.hostPeer = null;
   }
   function onPeers(ch) {
     if (!code) return;
-    NET.peers = ch.peers.filter(p => p.presence && p.presence.rc === code && p.kind !== 'agent');
+    NET.peers = ch.peers.filter(p => p.presence && p.presence.rc === code && p.kind !== 'agent').map(fromV2);
     const now = Date.now(); NET.peers.forEach(p => { if (p.presence.pid) NET.lastSeen[p.presence.pid] = now; if (p.presence.quit === code && typeof p.presence.pid === 'string') NET.quit.add(p.presence.pid); });
-    chatOnPeers();
+    chatOnPeers(); emoOnPeers();
     if (mode === 'host') hostOnPeers(); else if (mode === 'client') clientOnPeers();
   }
   function hostOnPeers() {
@@ -116,22 +159,33 @@
       if (p.sameTab) continue;
       const pr = p.presence; const pid = typeof pr.pid === 'string' ? pr.pid.slice(0, 20) : null; if (!pid || pid === myPid) continue;
       present.add(pid);
-      if (pr.st && pr.st.code === code && typeof pr.st.v === 'number' && (pr.st.v > S.v || (pr.st.v === S.v && pid < myPid))) { yieldHost(pr.st); return; }
+      // two hosts at once (after a dropped connection): hand over only to a seated player who hosts this same game
+      if (pr.st && pr.st.code === code && pr.st.host === pid && S.p.some(P => P.id === pid && !P.bot) && sane(pr.st) && (pr.st.v > S.v || (pr.st.v === S.v && pid < myPid))) { yieldHost(pr.st); return; }
       let pi = S.p.findIndex(x => x.id === pid);
       if (pi < 0 && S.ph === 'lobby' && pr.name && !pr.st && !kicked.has(pid) && (!S.qp || S.qp.ids.includes(pid))) { if (DE.addPlayer(S, pid, cleanName(pr.name), pr.hue, 0, pr.av)) { pi = S.p.length - 1; changed = true; } }
       if (pi >= 0 && S.ph === 'lobby') { const P = S.p[pi]; const nm = cleanName(pr.name); if (P.n !== nm || P.hu !== (pr.hue | 0)) { P.n = nm; P.hu = pr.hue | 0; changed = true; } if (pr.av != null && (pr.av | 0) !== P.av && P.reqAv !== (pr.av | 0)) { P.reqAv = pr.av | 0; const a = DE.freeAvatar(S, pr.av, P); if (a !== P.av) { P.av = a; } changed = true; } }
+      if (pi >= 0 && S.ph === 'lobby' && pr.lo && typeof pr.lo === 'object') { const P = S.p[pi], lo = LOADOUT.cleanSeat(pr.lo); Object.keys(lo).forEach(k => { if (String(P[k]) !== String(lo[k])) { P[k] = lo[k]; changed = true; } }); }
       if (pi >= 0 && S.p[pi].away) { S.p[pi].away = 0; changed = true; }
       const acts = Array.isArray(pr.act) ? pr.act : [];
       for (const a of acts) {
         const n = a && (a.n | 0); if (!n || n <= (S.ack[pid] || 0)) continue;
         S.ack[pid] = n; changed = true;
+        if (a.a && a.a.k === 'afk') { hostAfk(pid, String(a.a.pid || '')); continue; }
+        if (pi >= 0 && S.p[pi].afk) S.p[pi].afk = 0;   // they're back
         if (pi >= 0) { const e = DE.apply(S, pi, a.a); if (e) S.err = { pid, n, e }; }
       }
     }
     if (S.ph !== 'lobby') NET.quit.forEach(pid => { if (botTakeover(pid)) changed = true; });
     if (S.ph === 'lobby') { const b = S.p.length; S.p = S.p.filter(P => P.bot || present.has(P.id)); if (S.p.length !== b) changed = true; }
     else S.p.forEach(P => { if (!P.bot && !present.has(P.id) && !P.away) { P.away = 1; changed = true; } });
+    // someone on version 1.0: use its deck and the characters it knows (engine.js)
+    if (S.ph === 'lobby') { const old = S.p.some(P => !P.bot && onV1(P.id)) ? 1 : 0; if (old !== (S.old | 0)) { S.old = old; if (old) { const all = S.p; S.p = []; all.forEach(P => { P.av = DE.freeAvatar(S, P.av); S.p.push(P); }); } changed = true; } }
     if (changed) commit();
+  }
+  // Only Deal Estate can be played with someone on version 1.0.
+  function startRoom() {
+    const P = gid() !== 'deal' && S.p.find(P => !P.bot && onV1(P.id));
+    return P ? P.n + ' has an older version of the app without ' + GAMES[gid()].name + '. Pick Deal Estate, or ask them to update.' : DE.start(S);
   }
   // A player who left a running game for good: a bot plays their seat from now on, so the game carries on.
   function botTakeover(pid) {
@@ -141,14 +195,36 @@
     S.ln++; S.log.push({ n: S.ln, m: P.n + ' left. A bot took over their seat', p: pi, k: 'left', x: 0 }); if (S.log.length > 7) S.log.shift();
     return true;
   }
+  // A game state is only taken from the host: the player the game names as host, on the connection first seen for
+  // them. When the host is gone, only a seated player who now names themselves host can take over, with a newer
+  // state. Every state must also hold each card exactly once, so a made-up game is refused.
+  function sane(st) {
+    if (!st || !Array.isArray(st.p) || !Array.isArray(st.deck) || !Array.isArray(st.disc) || !(st.g === undefined || Object.hasOwn(GAMES, st.g)) || st.p.length > DE.gameOf(st).max) return false;
+    if (st.ph !== 'lobby' && st.ph !== 'roll' && gid(st) !== 'deal' && !st.x) return false;
+    if (st.ph === 'lobby') return true;
+    const G = DE.gameOf(st), all = st.deck.concat(st.disc, DE.looseOf(st)); st.p.forEach(P => { all.push(...(P.h || []), ...(P.b || [])); (P.s || []).forEach(x => { all.push(...x.k); if (x.h != null) all.push(x.h); if (x.t != null) all.push(x.t); }); });
+    const n = st.ph === 'roll' ? G.to - G.from : DE.sizeOf(st);
+    return all.length === n && new Set(all).size === n && all.every(id => id >= G.from && id < G.to);
+  }
   function clientOnPeers() {
-    let best = null;
-    for (const p of NET.peers) { const st = p.presence.st; if (st && st.code === code && typeof st.v === 'number' && Array.isArray(st.p) && (!best || st.v > best.v)) best = st; }
-    if (best) { NET.hostSeen = Date.now(); if (!S || best.v !== S.v) receive(JSON.parse(JSON.stringify(best))); }
+    if (!GAME.closed) return;   // a server-run game's state comes from the server only
+    let best = null, from = null;
+    for (const p of NET.peers) {
+      const st = p.presence.st, pid = p.presence.pid;
+      if (!st || st.code !== code || typeof st.v !== 'number' || st.host !== pid || !sane(st)) continue;
+      if (S && S.host === pid && NET.hostPeer && NET.hostPeer.pid === pid && NET.hostPeer.peer !== p.peer) continue;   // someone else using the host's name
+      const ok = !S || S.host === pid ? true : S.p.some(P => P.id === pid && !P.bot) && st.v > S.v;
+      if (ok && (!best || st.v > best.v)) { best = st; from = p; }
+    }
+    if (best) {
+      NET.hostSeen = Date.now();
+      if (!NET.hostPeer || NET.hostPeer.pid !== best.host) NET.hostPeer = { pid: best.host, peer: from.peer };
+      if (!S || best.v !== S.v) receive(JSON.parse(JSON.stringify(best)));
+    }
   }
   function receive(st) {
-    const prev = S; if (!S || S.code !== st.code) { lastLogN = st.log.length ? st.log[st.log.length - 1].n - 1 : 0; prevHand = new Set(); }
-    S = st;
+    DE.useDeck(st); const prev = S; if (!S || S.code !== st.code) { lastLogN = st.log.length ? st.log[st.log.length - 1].n - 1 : 0; prevHand = new Set(); }
+    S = st; if (S.now && !S.srv) S.skew = Date.now() - S.now;
     const ack = (S.ack && S.ack[myPid]) || 0;
     if (ack > NET.actN) NET.actN = ack;
     const before = NET.acts.length; NET.acts = NET.acts.filter(a => a.n > ack);
@@ -162,19 +238,28 @@
     S.v += 1; commit(); hostOnPeers();
   }
   function yieldHost(st) { mode = 'client'; setPres({ st: null }); receive(JSON.parse(JSON.stringify(st))); }
+  let castAt = 0;
   function broadcast() {
-    let st = S, js = JSON.stringify(st);
-    if (js.length > 3600) { st = Object.assign({}, S, { log: S.log.slice(-3) }); js = JSON.stringify(st); }
-    if (js.length > 3900) { st = Object.assign({}, st, { ack: {} }); }
+    castAt = Date.now();
+    let st = Object.assign({}, S, { now: Date.now() }), js = JSON.stringify(st);
+    // The public MQTT relays cap a message near 4 KB; the game's own server takes 24 KB (encrypted, so about 17 KB of state).
+    // Trimming drops old log lines first. The move acknowledgements (ack) are never dropped: without them players
+    // keep resending moves, and after a host hand-off the new host could play an old move twice.
+    const cap = window.__cloud ? 16000 : 3700;
+    if (js.length > cap) { st = Object.assign({}, st, { log: S.log.slice(-3) }); js = JSON.stringify(st); }
+    if (js.length > cap) console.warn('game state is ' + js.length + ' characters, over the relay limit');
     setPres({ st });
   }
+  // The game's own server and claude.ai rooms pass on changes only. While nobody moves, the host repeats the game every two seconds, or a
+  // guest hears nothing for five, takes the host for gone and starts hosting. (The public relays send heartbeats themselves.)
+  setInterval(() => { if (mode === 'host' && (window.__cloud || !window.__standalone) && S && NET.peers.length > 1 && Date.now() - castAt > 1900) broadcast(); }, 500);
   setInterval(() => {
-    if (mode !== 'client' || !code) return;
+    if (mode !== 'client' || !code || !GAME.closed) return;   // a server-run game has no host to replace
     const gone = Date.now() - NET.hostSeen;
     if (!S) {
       if (gone > 7000) {
-        const save = ls.get('de-save-' + code);
-        if (save) { try { const st = JSON.parse(save); if (st.p.some(p => p.id === myPid)) { S = st; lastLogN = st.ln; becomeHost(); return; } } catch (e) { } }
+        const save = ls.get(SAVE_KEY + code);
+        if (save) { try { const st = JSON.parse(save); if (st.p.some(p => p.id === myPid)) { S = st; DE.useDeck(S); lastLogN = st.ln; becomeHost(); return; } } catch (e) { } }
         renderLobby();
       }
       return;
@@ -185,34 +270,157 @@
     }
   }, 1000);
 
+  // ---------------- server-run games (the lab's own server, Quick Play) ----------------
+  // The server holds the deck and every hand and checks every move; this phone gets only what its player may see.
+  // Other hands and the draw pile arrive as -1s, and fillHidden() puts real card ids there that nobody can see
+  // anyway (cards not face up anywhere), keeping each slot's card the same from one update to the next so the
+  // 3D table animates smoothly: a card an opponent plays flies out of their hand, a card drawn comes off the pile.
+  const GAME = { ws: null, gid: '', tok: '', pend: [], timer: null, back: 500, skew: 0, closed: true, slot: { h: {}, d: [] } };
+  function gameOpen(gid, tok) {
+    gameClose(); Object.assign(GAME, { gid, tok, closed: false, pend: [], back: 500, slot: { h: {}, d: [] } }); gameConnect();
+  }
+  function gameConnect() {
+    if (GAME.closed) return;
+    const url = DE_SRV.base.replace(/^http/, 'ws') + '/game/' + GAME.gid + (GAME.tok ? '?t=' + GAME.tok : '?w=1');
+    let w; try { w = new WebSocket(url); } catch (e) { return gameLater(); }
+    GAME.ws = w;
+    w.onopen = () => { GAME.back = 500; GAME.pend.forEach(x => w.send(JSON.stringify(x))); };   // resend moves not yet seen
+    w.onmessage = ev => {
+      if (ev.data === 'pong') return; let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'st' && m.s) { GAME.skew = Date.now() - (m.s.now || Date.now()); const ack = (m.s.ack || {})[myPid] || 0; GAME.pend = GAME.pend.filter(x => !(x.t === 'mv' && x.n <= ack)); receive(fillHidden(m.s)); }
+      else if (m.t === 'err' && m.e) toast(m.e, 'err');
+      else if (m.t === 'bye') { GAME.closed = true; if (m.why === 'requeue') qpRequeue('The other player didn\u2019t make it. Searching again\u2026'); }
+    };
+    w.onclose = () => { if (GAME.ws === w) { GAME.ws = null; gameLater(); } };
+  }
+  function gameLater() { if (GAME.closed || GAME.timer) return; GAME.timer = setTimeout(() => { GAME.timer = null; gameConnect(); }, GAME.back); GAME.back = Math.min(GAME.back * 2, 5000); }
+  function gameSend(o) { if (o.t === 'mv') GAME.pend.push(o); if (GAME.ws && GAME.ws.readyState === 1) GAME.ws.send(JSON.stringify(o)); }
+  function gameClose() { GAME.closed = true; clearTimeout(GAME.timer); GAME.timer = null; const w = GAME.ws; GAME.ws = null; if (w) try { w.close(1000); } catch (e) { } }
+  const onServer = () => !!(S && S.srv) && !GAME.closed;
+  setInterval(() => { if (GAME.ws && GAME.ws.readyState === 1) try { GAME.ws.send('ping'); } catch (e) { } }, 15000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !GAME.closed && (!GAME.ws || GAME.ws.readyState > 1)) { clearTimeout(GAME.timer); GAME.timer = null; GAME.back = 500; gameConnect(); } });
+  function fillHidden(V) {
+    const seen = new Set(), add = id => { if (id >= 0) seen.add(id); };
+    V.p.forEach(P => { P.h.forEach(add); P.b.forEach(add); P.s.forEach(s => { s.k.forEach(add); if (s.h != null) add(s.h); if (s.t != null) add(s.t); }); });
+    V.disc.forEach(add);
+    const free = new Set(DE.deckOf('deal').filter(id => !seen.has(id)));
+    const old = GAME.slot, took = new Set(), take = id => { if (id != null && free.has(id) && !took.has(id)) { took.add(id); return id; } return null; };
+    const nh = {}, spare = [];
+    // keep each hidden hand's cards where they were; cards a hand lost become spare
+    V.p.forEach((P, i) => {
+      if (P.h.every(x => x >= 0)) return;
+      const n = P.h.length, was = (old.h[P.id] || []).filter(id => free.has(id));
+      const keep = []; was.forEach(id => { if (keep.length < n && take(id) != null) keep.push(id); else spare.push({ id, from: P.id }); });
+      nh[P.id] = keep;
+    });
+    // the pile keeps its cards in order, top last
+    const pile = old.d.filter(id => free.has(id) && !took.has(id));
+    // cards that just became visible: if a hidden hand shrank at the same time, the card came from that hand,
+    // so swap it with one of the hand's spare cards and it flies from the hand, not from the pile
+    const wasHidden = new Set([...old.d, ...Object.values(old.h).flat()]);
+    const shown = [...seen].filter(id => wasHidden.has(id) && !Object.values(old.h).flat().includes(id));
+    shown.forEach(id => { const sp = spare.find(x => !x.used); if (sp && window.SCENE && SCENE.swapCards) { sp.used = 1; SCENE.swapCards(id, sp.id); const k = pile.indexOf(id); if (k >= 0) pile[k] = sp.id; } });
+    // hands that grew draw from the top of the pile (or take a card that just left someone's hand: Pickpocket)
+    const loose = spare.filter(x => !x.used).map(x => x.id);
+    V.p.forEach(P => {
+      const h = nh[P.id]; if (!h) return;
+      while (h.length < P.h.length) { let id = null; while (id == null && loose.length) id = take(loose.shift()); while (id == null && pile.length) id = take(pile.pop()); if (id == null) id = take([...free].find(x => !took.has(x))); if (id == null) break; h.push(id); }
+      P.h = h.slice();
+    });
+    const d = []; pile.forEach(id => { if (take(id) != null) d.push(id); }); loose.forEach(id => { if (take(id) != null) d.unshift(id); });
+    [...free].forEach(id => { if (!took.has(id)) { took.add(id); d.unshift(id); } });
+    V.deck = d.slice(d.length - V.deck.length);
+    GAME.slot = { h: nh, d: V.deck.slice() };
+    return V;
+  }
+
+  // ---------------- a player who stopped playing (Quick Play) ----------------
+  // Nothing happens for a minute while it's one person's move: the others can let a bot play for them until they
+  // make a move again. This isn't a turn timer: nobody is skipped unless another player asks for it.
+  const AFK_MS = 60000;
+  const mustAct = () => !S ? [] : S.ph === 'roll' ? DE.rollWaiting(S) : S.ph !== 'play' ? [] : S.pend ? [...new Set(waiting(S).map(w => w.who))] : DE.autoWait(S) ? [] : [S.turn];
+  let actKey = '';
+  function noteAct() { const k = S.ph + ':' + S.turn + ':' + mustAct().join(',') + ':' + S.plays + ':' + (S.pend ? S.pend.card : S.x ? S.ln : ''); if (k !== actKey) { actKey = k; S.actAt = Date.now(); } }
+  const idleFor = () => S && S.actAt ? Date.now() - (onServer() ? GAME.skew : (S.skew || 0)) - S.actAt : 0;
+  function afkTarget() {
+    if (!S || !S.qp || S.ph !== 'play' || seat() < 0 || idleFor() < AFK_MS) return -1;
+    const t = mustAct().find(i => i !== seat() && S.p[i] && !S.p[i].bot && !S.p[i].afk && !S.p[i].away);
+    return t == null ? -1 : t;
+  }
+  // host: apply an AFK request (from this phone or another player's)
+  function hostAfk(byPid, pid) {
+    const T = S.p.findIndex(P => P.id === pid), P = S.p[T];
+    if (!P || P.bot || P.afk || P.id === byPid || idleFor() < AFK_MS - 2000 || !mustAct().includes(T)) return false;
+    P.afk = 1; S.ln++; S.log.push({ n: S.ln, m: 'A bot is playing for ' + P.n + ' until they\u2019re back', p: T, k: 'afk', x: 0 }); if (S.log.length > 7) S.log.shift();
+    return true;
+  }
+  function askAfk(pid) {
+    if (onServer()) return gameSend({ t: 'afk', pid });
+    if (isHost()) { if (hostAfk(myPid, pid)) commit(); return; }
+    send({ k: 'afk', pid });
+  }
+  setInterval(() => { if (S && S.qp && S.ph === 'play' && (mode === 'host' || mode === 'client')) renderBar(); }, 5000);
+
+  // ---------------- which game ----------------
+  // S.g names the game being played (none: Deal Estate). `pickG` is the one chosen on the title screen.
+  const gid = st => ((st || S) && (st || S).g) || 'deal';
+  let pickG = Object.hasOwn(GAMES, ls.get('de-game') || '') ? ls.get('de-game') : 'deal'; window.DE_GAME = pickG;
+  const TITLE = {
+    deal: { t: ['Deal', 'Estate'], tag: 'Bank cash. Build empires. Steal the deal.' },
+    lastcall: { t: ['Last', 'Call'], tag: 'Match the color. Call your last card.' },
+    briscola: { t: ['Briscola'], tag: 'The Italian classic. Win tricks, count to 61.' },
+  };
+  const maxP = () => GAMES[S ? gid() : pickG].max;
+  const gBtns = (g, off) => Object.values(GAMES).map(G => `<button type="button" data-g="${G.id}" aria-pressed="${G.id === g}" ${off ? 'disabled' : ''}>${esc(G.name)}</button>`).join('');
+  function setGame(g) {
+    if (!Object.hasOwn(GAMES, g)) return; pickG = window.DE_GAME = g; ls.set('de-game', g); drawGame(); redrawPractice(); if (mode === 'menu') SCENE.layout(null, 0, {});
+  }
+  function drawGame() {
+    const T = TITLE[pickG], f = q => D.findIndex(q), u = (c, k, v) => f(d => d.t === 'u' && d.c === c && d.k === k && (v == null || d.v === v)), b = (c, k) => f(d => d.t === 'b' && d.c === c && d.k === k);
+    $('#mTitle').innerHTML = T.t[1] ? `<span class="t1">${T.t[0]}</span><span class="t2">${T.t[1]}</span>` : `<span class="t1 one">${T.t[0]}</span>`; $('#mTitle').setAttribute('aria-label', GAMES[pickG].name); $('#mTag').textContent = T.tag; $('#gPick').innerHTML = gBtns(pickG);
+    const fan = pickG === 'lastcall' ? [u(0, 'n', 7), u(1, 'r'), u(-1, 'f'), u(2, 'p'), u(3, 'n', 4)] : pickG === 'briscola' ? [b(3, 1), b(1, 9), b(0, 10), b(2, 8), b(0, 1)]
+      : [f(d => d.a === 'brk'), f(d => d.t === 'p' && d.c === 'db'), f(d => d.t === 'm' && d.v === 10), f(d => d.t === 'w' && d.multi), f(d => d.a === 'no')];
+    $('#mFan').innerHTML = fan.map((id, i) => { const o = i - 2; return `<div class="fc" style="transform:translate(-50%,-50%) translateX(${o * 26}%) translateY(${Math.abs(o) * 7}%) rotate(${o * 11}deg);z-index:${5 - Math.abs(o)}"><img alt="" src="${ART.faceURL(id)}"></div>`; }).join('');
+  }
+
   // ---------------- engine glue ----------------
   function commit() {
-    S.v++;
-    if (mode === 'host') { broadcast(); ls.set('de-save-' + code, JSON.stringify(S)); }
+    S.v++; noteAct();
+    if (mode === 'host') { broadcast(); ls.set(SAVE_KEY + code, JSON.stringify(S)); }
     render();
   }
   function send(m) {
     if (!S) return;
-    if (isHost()) { const e = DE.apply(S, seat(), m); if (e) toast(e, 'err'); else commit(); return; }
+    if (isHost()) { const P = S.p[seat()]; if (P && P.afk) P.afk = 0; const e = DE.apply(S, seat(), m); if (e) toast(e, 'err'); else commit(); return; }
+    if (onServer()) { NET.actN++; gameSend({ t: 'mv', n: NET.actN, m }); return; }
     NET.actN++; ss.set('de-actn', NET.actN);
     NET.acts.push({ n: NET.actN, a: m }); if (NET.acts.length > 6) NET.acts.shift();
     setPres({ act: NET.acts });
   }
-  let botNext = 0;
+  let botNext = 0, stepKey = '', stepAt = 0, openKey = '', openAt = 0, openTried = false;
   function isAuto(pi) {
-    const P = S.p[pi]; if (!P) return false; if (P.bot) return true;
+    const P = S.p[pi]; if (!P) return false; if (P.bot || P.afk) return true;
     if (mode === 'local') return P.id !== myPid;
     if (P.id === myPid) return false;
     return !!P.away && Date.now() - (NET.lastSeen[P.id] || 0) > (S.qp ? QPC.dropTakeoverSec * 1000 : 20000);
   }
   setInterval(() => {
     if (!isHost() || !S || (S.ph !== 'play' && S.ph !== 'roll') || Date.now() < botNext) return;
+    // steps nobody taps: a full Briscola trick is taken, the next Last Call round is dealt
+    const w8 = DE.autoWait(S);
+    if (w8) { const k = S.gid + S.ln; if (k !== stepKey) { stepKey = k; stepAt = Date.now() + w8; } else if (Date.now() >= stepAt) { DE.autoStep(S); commit(); botNext = Date.now() + 900; } return; }
+    // someone forgot to say Last call: everyone gets a moment to call it or catch it, then the bots try
+    if (S.x && S.x.open >= 0) {
+      const k = S.gid + S.ln; if (k !== openKey) { openKey = k; openAt = Date.now() + 3000; openTried = false; }
+      if (Date.now() < openAt) return;
+      if (!openTried) { openTried = true; for (const i of DE.shuffle(S.p.map((_, j) => j))) { if (i === S.x.open || i === S.turn || !isAuto(i)) continue; const m = DE.botMove(S, i); if (m && !DE.apply(S, i, m)) { commit(); botNext = Date.now() + 1300; return; } } }
+    }
     const who = S.ph === 'roll' ? DE.rollWaiting(S) : S.pend ? waiting(S).map(w => w.who) : [S.turn];
     for (const pi of [...new Set(who)]) {
       if (!isAuto(pi)) continue;
       const m = DE.botMove(S, pi); if (!m) continue;
       const e = DE.apply(S, pi, m);
-      if (e) { console.warn('bot move refused', e, m); if (!S.pend && S.turn === pi) DE.apply(S, pi, { k: 'end', disc: S.p[pi].h.slice(0, Math.max(0, S.p[pi].h.length - 7)) }); }
+      if (e) { console.warn('bot move refused', e, m); if (gid() === 'lastcall') DE.apply(S, pi, { k: S.x.ch ? 'take' : S.x.drew >= 0 ? 'keep' : 'draw' }); else if (gid() === 'briscola') DE.apply(S, pi, { k: 'play', id: S.p[pi].h[0] }); else if (!S.pend && S.turn === pi) DE.apply(S, pi, { k: 'end', disc: S.p[pi].h.slice(0, Math.max(0, S.p[pi].h.length - 7)) }); }
       commit(); botNext = Date.now() + (S.ph === 'roll' ? 1100 : S.pend ? 800 : 1050); return;
     }
   }, 200);
@@ -235,7 +443,8 @@
   }
   function showHistory() {
     const items = HIST.slice().reverse().map(h => `<li><i style="background:${h.hue != null ? hsl(h.hue) : '#f4c860'}"></i><span>${esc(h.m)}</span></li>`).join('');
-    pick({ title: 'Move history', closeLabel: 'Close', html: '<ul class="hist">' + (items || '<li>No moves yet.</li>') + '</ul>' });
+    const piles = S && S.ph !== 'lobby' ? `<p class="note">Draw pile: ${S.deck.length} card${S.deck.length === 1 ? '' : 's'} · Discard pile: ${S.disc.length ? S.disc.length + ', last ' + esc(cardName(S.disc[S.disc.length - 1])) : 'empty'}</p>` : '';
+    pick({ title: 'Move history', closeLabel: 'Close', html: piles + '<ul class="hist">' + (items || '<li>No moves yet.</li>') + '</ul>' });
   }
   function banner(big, small) {
     const b = $('#banner'); b.innerHTML = esc(big) + (small ? '<small>' + esc(small) + '</small>' : '');
@@ -246,7 +455,6 @@
   // ---------------- chat ----------------
   // Messages ride in each player's presence (the last few, numbered), so they go through the same
   // end-to-end encrypted room messages as moves, and a dropped relay packet is resent by the next heartbeat.
-  const QUICK = ['Hi! 👋', 'Good luck!', 'Nice move!', 'Nooo!', 'Thanks!', 'Oops!', 'Hurry up! ⏳', 'Well played', 'Good game!'];
   const EMO = ['😂', '😮', '😏', '😡', '😭', '👍', '🔥', '🤑', '🙏', '👏'];
   const BOTSAY = ['😂', 'Not so fast!', 'We’ll see about that 😏', 'Good luck!', '👍', 'Nice try!', 'Hmm… 🤔', '🔥', 'My deal now!'];
   const isEmo = t => /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|\s){1,8}$/u.test(t) && !/^[\d#*\s]+$/.test(t);
@@ -261,6 +469,9 @@
   // their age there, or whose parents turned on communication limits, keep bots, rooms and Quick Play, but chat
   // with other players and friends are off. Elsewhere, and on the website, nothing changes (the game is 13+).
   const AGE = { minor: ls.get('de-minor') === '1' };
+  // Settings that live in Profile > Settings (the older ones keep their own keys: de-snd, de-chatpop, de-lv, de-bots)
+  const PREF = { confirmEnd: ls.get('de-confirm-end') === '1', emoOthers: ls.get('de-emo-others') !== '0', invites: ls.get('de-invites') !== '0', rmotion: ls.get('de-rmotion') === '1' };
+  const applyMotion = () => document.body.classList.toggle('rmotion', PREF.rmotion);
   const chatOff = () => AGE.minor && mode !== 'local';
   const MINOR_MSG = 'Chat with other players and friends are off for players under 18.';
   async function ageCheck() {
@@ -313,7 +524,7 @@
     ol.scrollTop = ol.scrollHeight;
   }
   function chatPop(m) {
-    const box = $('#chatpops'); const d = document.createElement('div'); d.className = 'cpop' + (isEmo(m.t) ? ' emo' : '');
+    const box = $('#chatpops'); const d = document.createElement('div'); d.className = 'cpop' + (m.emo2 ? ' emo2' : isEmo(m.t) ? ' emo' : '');
     const img = document.createElement('img'); img.alt = ''; img.src = avImg(m.av); img.style.borderColor = hsl(m.hue);
     const sp = document.createElement('span'); const b = document.createElement('b'); b.textContent = m.name; sp.append(b, document.createTextNode(m.t));
     d.append(img, sp); box.appendChild(d);
@@ -350,7 +561,62 @@
     }
     SND.play('tap'); return true;
   }
-  function chatReset() { CHAT.log = []; CHAT.seen = {}; CHAT.out = []; CHAT.unread = 0; chatBadge(); chatRender(); $('#chatpops').innerHTML = ''; }
+  // ---------------- emotes ----------------
+  // Picked from your wheel (Locker), sent to the room in presence like chat, and played on your avatar for everyone.
+  // No free text, so they stay on for every player; blocked and muted players' emotes are hidden like their chat.
+  const EM = { n: Math.floor(Date.now() / 1000), out: [], seen: {}, last: 0, botLast: 0 };
+  function emoOpen() { return !$('#emoWheel').hidden; }
+  function setEmo(open) {
+    const w = $('#emoWheel'); if (open === emoOpen()) return;
+    w.hidden = !open; $('#bEmo').setAttribute('aria-expanded', open);
+    if (!open) return;
+    setChat(false); setMenu(false);
+    const wh = LOADOUT.get('wheel'), cool = Date.now() - EM.last < 3000;
+    w.innerHTML = wh.map((id, i) => { const a = -Math.PI / 2 + i / 8 * Math.PI * 2, st = `left:${50 + Math.cos(a) * 36}%;top:${50 + Math.sin(a) * 36}%`; const E = id && EMOTES.byId(id); return E ? `<button type="button" role="menuitem" data-e="${id}" style="${st}" aria-label="${esc(E.name)}" title="${esc(E.name)}" ${cool ? 'disabled' : ''}><img alt="" src="${LOCKER.emoteIcon(id)}"></button>` : `<button type="button" class="empty" style="${st}" disabled aria-label="Empty slot"></button>`; }).join('')
+      + `<div class="mid">${wh.some(Boolean) ? 'Emotes' : 'Your wheel is empty'}<button type="button" data-edit="1">Edit wheel</button></div>`;
+  }
+  function emoPop(pi, id, mine) {
+    const P = S && S.p[pi], E = EMOTES.byId(id); if (!P || !E) return;
+    chatPop({ av: P.av, hue: P.hu, name: mine ? 'You' : P.n, t: E.name, emo2: 1 });
+  }
+  function playEmote(pi, id, mine) { if (!S || !EMOTES.byId(id)) return; if (!mine && !PREF.emoOthers) return; SCENE.emote && SCENE.emote(pi, id); emoPop(pi, id, mine); SND.play(id === 'nope' ? 'no' : id === 'rain' ? 'bank' : id === 'mic' ? 'brk' : id === 'clap' ? 'tap' : 'cancel'); }
+  function sendEmote(id) {
+    if (!S || seat() < 0 || !EMOTES.byId(id)) return;
+    const now = Date.now(); if (now - EM.last < 3000) { toast('One emote every few seconds'); return; }
+    EM.last = now; setEmo(false);
+    playEmote(seat(), id, true);
+    if (mode === 'host' || mode === 'client') { EM.n++; EM.out.push({ n: EM.n, e: id }); if (EM.out.length > 4) EM.out.shift(); setPres({ emo: EM.out }); }
+    else if (mode === 'local' && Math.random() < .4) botEmote(id === 'mic' || id === 'nope' ? 'clap' : null, seat());
+  }
+  function emoOnPeers() {
+    if (!S) return;
+    for (const p of NET.peers) {
+      if (p.isMe || p.sameTab) continue;
+      const pr = p.presence, pid = typeof pr.pid === 'string' ? pr.pid.slice(0, 20) : null; if (!pid || pid === myPid) continue;
+      const arr = Array.isArray(pr.emo) ? pr.emo.filter(x => x && typeof x.n === 'number' && typeof x.e === 'string').sort((a, b) => a.n - b.n) : [];
+      const first = !(pid in EM.seen); let last = EM.seen[pid] || 0;
+      for (const x of arr) { if (x.n <= last) continue; last = x.n; if (first) continue; const pi = S.p.findIndex(P => P.id === pid); if (pi < 0 || isBlocked(pid, S.p[pi].n) || S.ph === 'lobby') continue; playEmote(pi, x.e, false); }
+      EM.seen[pid] = last;
+    }
+  }
+  // practice bots emote now and then, so the wheel gets seen in action
+  function botEmote(id, not) {
+    if (mode !== 'local' || !S || S.ph !== 'play' || Date.now() - EM.botLast < 7000) return;
+    const bots = S.p.map((P, i) => i).filter(i => S.p[i].bot && i !== not); if (!bots.length) return;
+    const pi = bots[Math.random() * bots.length | 0]; EM.botLast = Date.now();
+    setTimeout(() => { if (mode === 'local' && S && S.p[pi]) playEmote(pi, id || LOADOUT.random('emote'), false); }, 700 + Math.random() * 900);
+  }
+  function botEmoteFor(e) {
+    if (mode !== 'local' || !S) return; const P = S.p[e.p]; if (!P) return;
+    const r = Math.random();
+    if (P.bot && e.k === 'no' && r < .5) { EM.botLast = 0; botEmoteAs(e.p, 'nope'); }
+    else if (P.bot && (e.k === 'brk' || e.k === 'stole') && r < .45) botEmoteAs(e.p, 'mic');
+    else if (e.k === 'paid' && e.x >= 0 && S.p[e.x] && S.p[e.x].bot && r < .25) botEmoteAs(e.x, 'rain');
+    else if (e.k === 'set') { const n = fullColors(P).length; if (n === 2 && r < .6) botEmote('sweat', e.p); else if (r < .3) botEmote('clap', e.p); }
+  }
+  function botEmoteAs(pi, id) { if (Date.now() - EM.botLast < 5000) return; EM.botLast = Date.now(); setTimeout(() => { if (mode === 'local' && S && S.p[pi] && S.ph === 'play') playEmote(pi, id, false); }, 900); }
+  function renderEmoBtn() { const on = !!S && S.ph !== 'lobby' && seat() >= 0 && !!window.EMOTES; $('#bEmo').style.display = on ? '' : 'none'; if (!on) setEmo(false); }
+  function chatReset() { EM.seen = {}; EM.out = []; CHAT.log = []; CHAT.seen = {}; CHAT.out = []; CHAT.unread = 0; chatBadge(); chatRender(); $('#chatpops').innerHTML = ''; }
   function setChat(open) {
     const c = $('#chat'); if (open === chatOpen()) return;
     c.hidden = !open; $('#bChat').setAttribute('aria-expanded', open);
@@ -441,15 +707,19 @@
       return false;
     }
   }
+  const fillQuick = () => { $('#chQuick').innerHTML = QUICKCHAT.lines(LOADOUT.get('quickchat')).map(q => `<button type="button">${esc(q)}</button>`).join(''); };
   function setupChat() {
-    $('#chQuick').innerHTML = QUICK.map(q => `<button type="button">${esc(q)}</button>`).join('');
+    fillQuick();
     $('#chEmo').innerHTML = EMO.map(q => `<button type="button" aria-label="Send ${q}">${q}</button>`).join('');
     const quick = e => { const b = e.target.closest('button'); if (b) chatSend(b.textContent); };
     $('#chQuick').onclick = quick; $('#chEmo').onclick = quick;
     $('#chForm').onsubmit = e => { e.preventDefault(); const i = $('#chIn'); if (chatSend(i.value)) i.value = ''; };
     $('#chClose').onclick = () => setChat(false);
     $('#chMute').onclick = mutePlayers;
-    $('#bChat').onclick = () => { SND.ensure(); setChat(!chatOpen()); };
+    $('#bChat').onclick = () => { SND.ensure(); setEmo(false); setChat(!chatOpen()); };
+    $('#bEmo').onclick = () => { SND.ensure(); SND.play('tap'); setEmo(!emoOpen()); };
+    $('#emoWheel').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.edit) { setEmo(false); setTab('locker'); LOCKER.open('emote'); return; } if (b.dataset.e) sendEmote(b.dataset.e); };
+    document.addEventListener('pointerdown', e => { if (emoOpen() && !e.target.closest('#emoWheel,#bEmo')) setEmo(false); }, true);
     $('#bMenu').onclick = () => { SND.ensure(); setMenu($('#gmenu').hidden); };
     $('#gmenu').addEventListener('click', e => { const b = e.target.closest('[role=menuitem]'); if (b) setMenu(false); });
     $('#stage').addEventListener('pointerdown', () => { setMenu(false); setChat(false); });
@@ -472,9 +742,9 @@
       let h = '<h2>' + esc(o.title) + '</h2>' + (o.subHtml ? '<p class="sub">' + o.subHtml + '</p>' : o.sub ? '<p class="sub">' + esc(o.sub) + '</p>' : '');
       const btns = (o.buttons || []).map((b, i) => `<button data-b="${i}" class="${b.cls || ''}" ${b.disabled ? 'disabled' : ''}><span style="display:inline-flex;align-items:center">${b.dot ? `<i class="sw2" style="background:${b.dot}"></i>` : ''}${esc(b.label)}</span>${b.right ? `<span class="r">${esc(b.right)}</span>` : ''}</button>`).join('');
       if (o.card != null) h += `<div class="sh-body"><div class="sh-card" style="background-image:url(${ART.faceURL(o.card)})"></div><div class="btns">${btns}${o.note ? '<p class="note">' + esc(o.note) + '</p>' : ''}</div></div>`;
-      else if (btns) h += `<div class="btns">${btns}</div>`;
+      else if (btns) h += (o.after ? o.html : '') + `<div class="btns">${btns}</div>`;
       if (o.cards) h += `<div class="grid ${o.cards.some(c => c.label) ? 'lab' : ''}">${o.cards.map((c, i) => cardBtn(c.id, i, c.label, o.multi ? 'aria-pressed="false"' : '')).join('')}</div>`;
-      if (o.html) h += o.html;
+      if (o.html && !o.after) h += o.html;
       const multi = o.multi;
       h += `<div class="foot">${multi ? '<span class="total" id="shTot" style="margin-right:auto;align-self:center"></span>' + (multi.auto ? '<button id="shAuto">Auto-pick</button>' : '') + '<button id="shOk" class="pri"></button>' : ''}${cancel ? '<button id="shX">' + (o.closeLabel || 'Cancel') + '</button>' : ''}</div>`;
       el.innerHTML = h; $('#sheet').classList.add('on');
@@ -504,7 +774,7 @@
   // ---------------- card play flows ----------------
   const myP = () => S.p[seat()];
   const opps = () => S.p.map((_, i) => i).filter(i => i !== seat());
-  const freeTurn = () => S && S.ph === 'play' && seat() >= 0 && S.turn === seat() && !S.pend;
+  const freeTurn = () => S && S.ph === 'play' && seat() >= 0 && S.turn === seat() && !S.pend && !(S.x && (DE.autoWait(S) || S.x.ch || S.x.col < 0));
   function describe(d) {
     if (d.t === 'm') return 'Money. Bank it to pay debts and rent.';
     if (d.t === 'p') return COL[d.c].n + ' property. ' + COL[d.c].sz + ' make a full set. Worth ' + money(d.v) + ' as payment.';
@@ -515,6 +785,7 @@
   function haveText(P, c) { const n = P.s.filter(s => s.c === c).reduce((t, s) => t + s.k.length, 0); return n ? n + '/' + COL[c].sz + ' owned' : ''; }
   function looseCards(pi) { const out = []; S.p[pi].s.forEach(s => { if (!isFull(s)) s.k.forEach(id => out.push(id)); }); return out; }
   async function onHandCard(id) {
+    if (gid() !== 'deal') return onGameCard(id);
     const d = D[id], P = myP(); if (!P) return;
     const can = freeTurn() && S.plays < 3;
     const note = S.ph !== 'play' ? '' : S.turn !== seat() ? 'Wait for your turn to play cards.' : S.pend ? 'Waiting on a response first.' : S.plays >= 3 ? 'You’ve used your 3 plays. End your turn.' : '';
@@ -526,7 +797,9 @@
     if (d.t === 'r') { d.cs.forEach(c => { const r = rentFor(P, c); B.push({ label: 'Charge ' + COL[c].n + ' rent', dot: COL[c].hex, right: r ? money(r) + (d.multi ? '' : ' each') : 'none owned', value: { rent: c }, disabled: !can || !r }); }); B.push(bank); }
     if (d.t === 'a') {
       const a = d.a; let ok = can, why = '';
-      const lab = { go: 'Play: draw 2 cards', debt: 'Play: pick who pays ' + money(5), bday: 'Play: everyone pays ' + money(2), sly: 'Play: pick a property to swipe', swap: 'Play: pick a swap', brk: 'Play: pick a set to take over', house: 'Play: build a House', hotel: 'Play: build a Hotel' }[a];
+      const lab = { go: 'Play: draw 2 cards', debt: 'Play: pick who pays ' + money(5), bday: 'Play: everyone pays ' + money(2), sly: 'Play: pick a property to swipe', swap: 'Play: pick a swap', brk: 'Play: pick a set to take over', house: 'Play: build a House', hotel: 'Play: build a Hotel',
+        pick: 'Play: pick who to pickpocket', skip: 'Play: skip ' + (S.p[DE.nextSeat(S, seat())] || {}).n }[a];
+      if (a === 'pick' && !O.some(i => S.p[i].h.length)) { ok = false; why = 'nobody has cards'; }
       if (a === 'sly' && !O.some(i => looseCards(i).length)) { ok = false; why = 'nothing to swipe'; }
       if (a === 'swap' && (!O.some(i => looseCards(i).length) || !looseCards(seat()).length)) { ok = false; why = 'no loose properties'; }
       if (a === 'brk' && !O.some(i => S.p[i].s.some(isFull))) { ok = false; why = 'no complete sets out'; }
@@ -561,7 +834,12 @@
   }
   async function actFlow(id, a) {
     const P = myP(), O = opps();
-    if (a === 'go' || a === 'bday') return send({ k: 'play', id });
+    if (a === 'go' || a === 'bday' || a === 'skip') return send({ k: 'play', id });
+    if (a === 'pick') {
+      const bs = O.map(i => { const Q = S.p[i]; return { label: Q.n, dot: hsl(Q.hu), right: Q.h.length + ' card' + (Q.h.length === 1 ? '' : 's') + ' in hand', value: { tp: i }, disabled: !Q.h.length }; });
+      const v = await pick({ title: 'Pickpocket who?', sub: 'You take one of their hand cards at random. They can Nope it.', buttons: bs });
+      if (v) send({ k: 'play', id, tp: v.tp }); return;
+    }
     if (a === 'debt') { const tp = await pickPlayer('Who owes you ' + money(5) + '?', 'They can answer with Nope!'); if (tp != null) send({ k: 'play', id, tp }); return; }
     if (a === 'sly' || a === 'swap') {
       const cards = []; O.forEach(i => looseCards(i).forEach(c => cards.push({ id: c, label: S.p[i].n + ' · ' + COL[DE.setOf(S.p[i], c).c].n, value: { tp: i, tc: c } })));
@@ -580,8 +858,54 @@
       const v = await pick({ title: 'Build on which set?', buttons: bs }); if (v) send({ k: 'play', id, si: v.si });
     }
   }
+  // ---------- Last Call and Briscola: tap a card, see what it does, play it ----------
+  const canPlay = id => gid() === 'briscola' ? true : (S.x.drew < 0 || S.x.drew === id) && GAMES.lastcall.fits(S, id);
+  const LCTEXT = { n: 'Play it on the same color or the same number.', s: 'The next player loses their turn.', r: 'Play changes direction. With two players, you go again.', p: 'The next player draws 2 cards and loses their turn.', w: 'Play it on anything, then pick the color.', f: 'Pick the color. The next player draws 4 and loses their turn, unless they challenge you.' };
+  async function onGameCard(id) {
+    const d = D[id], P = myP(); if (!P) return; const mine = freeTurn(), can = mine && canPlay(id), B = [], me = seat();
+    let sub, note = S.ph !== 'play' ? '' : S.x.rest ? 'The next round is about to start.' : !mine ? 'Wait for your turn to play cards.' : '';
+    if (gid() === 'briscola') {
+      sub = (d.v ? 'Worth ' + d.v + ' points. ' : 'Worth no points. ') + (d.c === S.x.tr ? 'This is a trump: it beats every other suit.' : 'Trump is ' + BSUIT[S.x.tr].n + '.');
+      B.push({ label: S.x.trick.length ? 'Play this card' : 'Lead this card', dot: BSUIT[d.c].hex, cls: 'pri', value: { k: 'play', id }, disabled: !can });
+    } else {
+      sub = LCTEXT[d.k]; const call = P.h.length === 2 && !S.x.said[me] ? 1 : 0;
+      if (mine && !can) note = S.x.drew >= 0 ? 'You drew a card, so you can only play that one or keep it.' : 'It doesn’t match. Play ' + LCOL[S.x.col].n + ', the same number or symbol, or a wild.';
+      if (d.c < 0) LCOL.forEach((C, c) => B.push({ label: 'Play as ' + C.n, dot: C.hex, right: P.h.filter(x => D[x].c === c).length + ' in hand', value: { k: 'play', id, c }, disabled: !can }));
+      else B.push({ label: 'Play this card', dot: LCOL[d.c].hex, cls: 'pri', value: { k: 'play', id }, disabled: !can });
+      if (can && d.k === 'f' && !GAMES.lastcall.honest(P.h, id, S.x.col)) note = 'You still have ' + LCOL[S.x.col].n + ', so this is a bluff. If the next player challenges it, you draw 4.';
+      else if (can && call) note = 'This leaves you with one card. Press “Last call!” before anyone catches you.';
+    }
+    const v = await pick({ title: cardName(id), sub, card: id, buttons: B, note }); if (v) send(v);
+  }
+  // the pick-a-colour, challenge and end-of-round sheets of Last Call
+  function lcPrompt(me) {
+    const X = S.x; let key = '';
+    if (S.ph === 'play' && me >= 0) key = X.rest ? 'rest' + X.rd : S.turn === me && X.ch ? 'ch' + S.ln : S.turn === me && X.col < 0 ? 'col' + X.rd : '';
+    if (!key) { if (sheetKind === 'resp') closeSheet(null); return; }
+    if (sheetKey === key || lcSeen === S.gid + key) return; lcSeen = S.gid + key;
+    const go = p => p.then(v => { if (v) send(v); });
+    if (X.rest) go(pick({ kind: 'resp', key, title: X.rest.w === me ? 'You win the round!' : S.p[X.rest.w].n + ' wins the round', sub: 'First to ' + X.to + ' points wins the game.', after: true, html: scoreHTML(X.rest), buttons: [{ label: 'Next round', cls: 'pri', value: { k: 'next' } }], cancel: false }));
+    else if (X.ch) { const A = S.p[X.ch.by]; go(pick({ kind: 'resp', key, title: A.n + ' played Wild +4', sub: 'It’s only allowed with no ' + LCOL[X.ch.col].n + ' in hand. Think they’re bluffing?', card: S.disc[S.disc.length - 1], cancel: false, buttons: [{ label: 'Draw 4 cards', cls: 'pri', value: { k: 'take' } }, { label: 'Challenge', value: { k: 'chal' } }], note: 'If you’re right, they draw 4 and you play. If you’re wrong, you draw 6.' })); }
+    else go(pick({ kind: 'resp', key, title: 'The first card is a Wild', sub: 'You go first, so you pick the color.', card: S.disc[S.disc.length - 1], cancel: false, buttons: LCOL.map((C, c) => ({ label: C.n, dot: C.hex, right: myP().h.filter(x => D[x].c === c).length + ' in hand', value: { k: 'col', c } })) }));
+  }
+  let lcSeen = '';
+  const scoreHTML = rest => '<table class="score">' + S.p.map((P, i) => ({ P, i, s: S.x.sc[i] })).sort((a, b) => b.s - a.s).map(q => `<tr><td><i class="sw2" style="display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:8px;background:${hsl(q.P.hu)}"></i>${esc(q.P.n)}${q.i === seat() ? ' (you)' : ''}</td><td class="up">${rest && rest.w === q.i ? '+' + rest.pts : ''}</td><td>${q.s}</td></tr>`).join('') + '</table>';
+  // Last Call: the main button draws or keeps; the gold one calls your last card or catches someone who didn't
+  const lcMain = () => { const X = S.x; return freeTurn() ? X.drew >= 0 ? { t: 'Keep it', m: { k: 'keep' } } : { t: 'Draw', m: { k: 'draw' } } : null; };
+  function lcCall() {
+    const X = S.x, me = seat(); if (me < 0 || S.ph !== 'play' || X.rest) return null;
+    if (X.open === me) return { t: 'Last call!', hot: 1, m: { k: 'call' } };
+    if (X.open >= 0) return { t: 'Catch ' + S.p[X.open].n + '!', hot: 1, m: { k: 'catch' } };
+    return freeTurn() && S.p[me].h.length === 2 && !X.said[me] && S.p[me].h.some(canPlay) ? { t: 'Last call!', m: { k: 'call' } } : null;
+  }
   async function endTurn() {
+    if (gid() !== 'deal') { const b = gid() === 'lastcall' && lcMain(); if (b) send(b.m); return; }
     const P = myP(); if (!P || !freeTurn()) return;
+    if (PREF.confirmEnd && S.plays < 3 && P.h.length) {
+      const left = 3 - S.plays;
+      const v = await pick({ title: 'End your turn?', sub: 'You still have ' + left + ' play' + (left > 1 ? 's' : '') + ' left.', buttons: [{ label: 'End turn', cls: 'pri', value: 1 }] });
+      if (!v || !myP() || !freeTurn()) return;
+    }
     const over = P.h.length - 7;
     if (over > 0) {
       const ids = await pick({ title: 'Discard ' + over + ' card' + (over > 1 ? 's' : ''), sub: 'You can hold 7 cards at the end of your turn.', cards: P.h.map(id => ({ id })), multi: { status: s => ({ text: s.length + ' / ' + over, label: 'Discard', ok: s.length === over }) } });
@@ -593,6 +917,7 @@
   // ---------------- responses ----------------
   function checkPrompts() {
     const me = seat();
+    if (S && gid() === 'lastcall' && S.x) return lcPrompt(me);
     if (me < 0 || !S || S.ph !== 'play') { if (sheetKind === 'resp') closeSheet(null); return; }
     const w = waiting(S).find(x => x.who === me);
     if (!w) { if (sheetKind === 'resp') closeSheet(null); return; }
@@ -616,6 +941,8 @@
       if (pd.k === 'sly') { title = A.n + ' is swiping your ' + cardName(pd.tc); subHtml = 'Your ' + propChip(P, pd.tc) + ' goes to ' + esc(A.n) + '.'; ok = 'Let it go'; }
       if (pd.k === 'swap') { title = A.n + ' wants to swap'; subHtml = 'Their ' + propChip(A, pd.mc) + ' for your ' + propChip(P, pd.tc) + '.'; ok = 'Accept the swap'; }
       if (pd.k === 'brk') { title = 'Hostile Takeover!'; sub = A.n + ' wants your complete ' + COL[pd.c].n + ' set.'; ok = 'Hand it over'; }
+      if (pd.k === 'pick') { title = A.n + ' is picking your pocket'; sub = 'They take one random card from your hand.'; ok = 'Let it go'; }
+      if (pd.k === 'skip') { title = A.n + ' is skipping you'; sub = 'You lose your next turn.'; ok = 'Accept the skip'; }
       if (t.n && pd.k !== 'pay') { if (subHtml) subHtml += ' Your Nope! was Noped back.'; else sub = (sub ? sub + ' ' : '') + 'Your Nope! was Noped back.'; }
     } else {
       title = S.p[t.p].n + ' said Nope!'; sub = 'They blocked your ' + what + '. Nope them back, or let it go.'; ok = 'Let it go';
@@ -647,7 +974,14 @@
     }).join('') + '</div>';
   }
   async function viewPlayer(i) {
-    const P = S.p[i]; if (!P) return; const mine = i === seat(); const canMove = mine && freeTurn();
+    const P = S.p[i]; if (!P) return;
+    if (gid() !== 'deal') {
+      if (S.ph === 'roll' || !S.x) return; const me = seat(), af = i === me ? '' : addFriendBtn(P), lc = gid() === 'lastcall', N = S.p.length;
+      const mate = !lc && N === 4 ? S.p[(i + 2) % 4] : null, sub = P.h.length + ' card' + (P.h.length === 1 ? '' : 's') + ' in hand' + (lc ? (S.x.said[i] ? ' · called “Last call!”' : '') : ' · ' + P.b.length + ' won');
+      const won = !lc && i === me && P.b.length ? '<p class="sv-h">Cards you won</p><div class="sv-row">' + P.b.slice().sort((a, b) => D[b].v - D[a].v).map(id => `<div class="sv-set" style="padding:4px"><button class="gc" tabindex="-1" style="width:54px;background-image:url(${ART.faceURL(id)})" aria-label="${esc(cardName(id))}"></button></div>`).join('') + '</div>' : '';
+      return pick({ title: i === me ? 'Your table' : P.n + '’s table', sub, closeLabel: 'Close', onClick: b => { if (b.dataset.addf) addFriendCode(b.dataset.addf, b); },
+        html: (af ? '<div class="sv-af">' + af + '</div>' : '') + (lc ? '<p class="note">First to ' + S.x.to + ' points wins the game.</p>' + scoreHTML() : '<p class="note"><b>' + GAMES.briscola.sidePts(S, i) + ' points</b>' + (mate ? ' together with ' + esc(mate.id === myPid ? 'you' : mate.n) : '') + '. 61 wins.</p>' + won) });
+    } const mine = i === seat(); const canMove = mine && freeTurn();
     const html = `<div class="sets-view"><div>${setsHTML(P, canMove)}</div>${canMove && P.s.some(s => s.k.some(id => D[id].t === 'w')) ? '<p class="note">Tap a wild card to move it to another color. Moving is free.</p>' : ''}
       <div><p class="sv-h">Bank · ${money(bankTotal(P))}</p><div class="sv-row">${P.b.length ? P.b.map(id => `<div class="sv-set" style="padding:4px"><button class="gc" tabindex="-1" style="width:54px;background-image:url(${ART.faceURL(id)})" aria-label="${esc(cardName(id))}"></button></div>`).join('') : '<p class="note">Empty.</p>'}</div></div></div>`;
     let moving = null;
@@ -662,55 +996,138 @@
   }
 
   // ---------------- rendering ----------------
+  // ---------------- while you were away ----------------
+  // Back from another app after a while: a short list of what changed at the table (sets, money, your properties),
+  // plus the moves you missed that are still in the log.
+  let awaySnap = null, awayDue = 0;
+  const snapOf = () => ({ t: Date.now(), ln: S.log.length ? S.log[S.log.length - 1].n : 0, me: seat(), p: S.p.map(P => ({ id: P.id, n: P.n, bank: bankTotal(P), full: fullColors(P), props: P.s.reduce((t, x) => t + x.k.length, 0) })) });
+  document.addEventListener('visibilitychange', () => {
+    if (!S || (S.ph !== 'play' && S.ph !== 'roll') || seat() < 0) return;
+    if (document.visibilityState === 'hidden') awaySnap = snapOf();
+    else if (awaySnap && Date.now() - awaySnap.t > 20000) awayDue = Date.now() + 1500;   // give the new state a moment to arrive
+    else awaySnap = null;
+  });
+  function awayCheck() {
+    if (!awaySnap || !awayDue || Date.now() < awayDue || !S) return;
+    const a = awaySnap; awaySnap = null; awayDue = 0;
+    const me = seat(), lines = [];
+    if (gid() === 'deal') S.p.forEach(P => {
+      const o = a.p.find(x => x.id === P.id); if (!o) return;
+      const who = P.id === myPid ? 'You' : P.n;
+      fullColors(P).filter(c => !o.full.includes(c)).forEach(c => lines.push(who + (who === 'You' ? ' completed' : ' completed the') + ' ' + COL[c].n + ' set'));
+      o.full.filter(c => !fullColors(P).includes(c)).forEach(c => lines.push(who + ' lost ' + (who === 'You' ? 'your' : 'their') + ' ' + COL[c].n + ' set'));
+      const db = bankTotal(P) - o.bank; if (db) lines.push((who === 'You' ? 'Your' : P.n + '’s') + ' bank ' + (db > 0 ? 'went up' : 'went down') + ' ' + money(Math.abs(db)) + ' (now ' + money(bankTotal(P)) + ')');
+      if (P.id === myPid) { const np = P.s.reduce((t, x) => t + x.k.length, 0); if (np !== o.props) lines.push('You have ' + np + ' propert' + (np === 1 ? 'y' : 'ies') + ' on the table (was ' + o.props + ')'); }
+    });
+    const missed = S.log.filter(e => e.n > a.ln && e.k !== 'turn' && e.k !== 'shuf').map(e => e.m);
+    if (S.ph === 'over') lines.unshift(S.draw ? 'The game was a draw' : (DE.won(S, me) ? 'You' : S.p[S.win].n) + ' won the game');
+    if (!lines.length && !missed.length) return;
+    const li = x => '<li><span>' + esc(x) + '</span></li>';
+    pick({ title: 'While you were away', sub: S.ph === 'play' ? (S.turn === me ? 'It’s your turn.' : 'It’s ' + S.p[S.turn].n + '’s turn.') : '', closeLabel: 'Got it',
+      html: (lines.length ? '<ul class="hist">' + lines.map(li).join('') + '</ul>' : '') + (missed.length ? '<p class="note">Latest moves</p><ul class="hist">' + missed.slice(-5).map(li).join('') + '</ul>' : '') });
+  }
+
+  // ---------------- guided first game ----------------
+  // A first practice game against two Easy bots, with a tip at each new kind of moment. Each tip shows once;
+  // "No more tips" ends the guide. Offered on the first practice game, and from How to play.
+  const COACH = {
+    on: false, seen: new Set(),
+    TIPS: [
+      { k: 'turn', when: (P, me) => S.ph === 'play' && S.turn === me && !S.pend && S.plays === 0, t: 'Your turn', b: 'Each turn starts with 2 new cards. Play up to 3 cards, then press End turn. Tap any card in your hand to see what it can do.' },
+      { k: 'prop', when: P => P.h.some(id => D[id].t === 'p' || D[id].t === 'w'), t: 'Properties', b: 'Property cards go on your table to build sets of one colour. Three complete sets of different colours wins the game.' },
+      { k: 'money', when: P => P.h.some(id => D[id].t === 'm'), t: 'Your bank', b: 'Money goes in your bank. You pay rent and debts from it, and action cards can be banked as money too.' },
+      { k: 'rent', when: P => P.h.some(id => D[id].t === 'r') && P.s.length, t: 'Charging rent', b: 'A rent card charges rent for one colour you own. The more of that set you have, the more everyone pays.' },
+      { k: 'action', when: P => P.h.some(id => D[id].t === 'a' && ['sly', 'debt', 'bday', 'brk', 'swap'].includes(D[id].a)), t: 'Action cards', b: 'Action cards let you swipe properties, collect debts or take over a whole set. Tap one to see who you can use it on.' },
+      { k: 'pay', when: (P, me) => S.pend && waiting(S).some(w => w.who === me && w.t.turn === 't'), t: 'Paying up', b: 'Someone is charging you. Pay from your bank first, then from properties. No change is given, and cards in your hand can’t be used.' },
+      { k: 'nope', when: P => P.h.some(id => D[id].t === 'a' && D[id].a === 'no'), t: 'Nope!', b: 'Keep Nope! in your hand. When someone plays an action on you, you can cancel it. They can Nope back.' },
+      { k: 'set', when: P => fullColors(P).length > 0, t: 'Set complete', b: 'A complete set is safe from Swipe and Swap, but a Hostile Takeover can still take it. Two more different sets to win.' },
+      { k: 'limit', when: (P, me) => S.turn === me && P.h.length > 7 && (S.plays >= 3 || !P.h.length), t: 'Hand limit', b: 'You can hold 7 cards when your turn ends. If you have more, you’ll pick which to discard.' },
+    ],
+    start() { this.on = true; this.seen = new Set(); ls.set('de-coached', '1'); },
+    stop() { this.on = false; $('#coach').hidden = true; },
+    check() {
+      if (!this.on || mode !== 'local' || !S || S.ph !== 'play' || gid() !== 'deal') { if (!this.on) $('#coach').hidden = true; return; }
+      const me = seat(), P = S.p[me]; if (!P || !$('#coach').hidden) return;
+      const tip = this.TIPS.find(x => !this.seen.has(x.k) && x.when(P, me)); if (!tip) return;
+      this.seen.add(tip.k);
+      const c = $('#coach'); c.innerHTML = `<b>${esc(tip.t)}</b><p>${esc(tip.b)}</p><div class="row"><button class="pri" data-co="ok">Got it</button><button data-co="off">No more tips</button></div>`;
+      c.hidden = false;
+      if (this.seen.size >= this.TIPS.length) this.on = false;
+    },
+  };
+  // the host's table and skyline for everyone in the room; your own on the title screen
+  function showRoom() { const own = mode === 'menu' || !S; if (SCENE.setTable) SCENE.setTable(own ? LOADOUT.get('table') : S.tb || 'default'); if (SCENE.setSkyline) SCENE.setSkyline(own ? LOADOUT.get('skyline') : S.sk || 'default'); }
   function render(prev) {
     const me = seat();
     const inGame = S && S.ph !== 'lobby';
     $('#menu').style.display = mode === 'menu' ? 'block' : 'none'; SCENE.setMenu && SCENE.setMenu(mode === 'menu');
+    showRoom();
+    // leaving the title screen closes its tabs; coming back shows Play
+    if (window.STATS && S && me >= 0 && gid() === 'deal') { try { STATS.track(S, me, { local: mode === 'local', fc: peerFc }); } catch (e) { console.warn('stats', e); } }
+    if (mode !== 'menu' && window.PROFILE && PROFILE.isOpen()) PROFILE.close();
+    if (mode !== 'menu') setPrac(false);
+    if ((mode === 'menu') !== (lastMode === 'menu')) { lastMode = mode; if (curTab !== 'play' || mode === 'menu') { LOCKER.close(); $('#friends').hidden = true; curTab = 'play'; } setTab('play'); }
     const qpOn = mode === 'qp' || (!!qp && mode !== 'menu' && (!S || S.ph === 'lobby')) || (S && S.qp && S.ph === 'lobby' && mode !== 'menu');
     $('#qp').style.display = qpOn ? 'grid' : 'none';
     if (SCENE.setQpHold) SCENE.setQpHold(qpOn);
     $('#lobby').style.display = !qpOn && mode !== 'menu' && (!S || S.ph === 'lobby') ? 'grid' : 'none';
     $('#hud').classList.toggle('on', !!inGame && mode !== 'menu');
     document.body.classList.toggle('ingame', !!inGame && mode !== 'menu');
-    if (window.SOCIAL) { const st = mode === 'menu' ? 'menu' : qpOn || mode === 'qp' ? 'qp' : mode === 'local' || inGame ? 'game' : S && S.qp ? 'qp' : 'lobby'; SOCIAL.status(st, st === 'lobby' ? code : ''); }
+    if (window.SOCIAL) { const st = mode === 'menu' ? 'menu' : qpOn || mode === 'qp' ? 'qp' : mode === 'local' || inGame ? 'game' : S && S.qp ? 'qp' : 'lobby'; const online = (mode === 'host' || mode === 'client') && code && seat() >= 0; SOCIAL.status(st, (st === 'lobby' || (st === 'game' && online)) ? code : '', st === 'game' && onServer() ? GAME.gid : ''); }
     if (!S || S.ph !== 'over' || mode === 'menu') { $('#win').classList.remove('on'); winHidden = false; }
     if (window.ADS) ADS.screen(mode === 'menu' || mode === 'qp' ? 'menu' : inGame ? 'game' : 'lobby');
     if (mode === 'menu') { SCENE.layout(null, 0, {}); return; }
     if (qpOn) { renderQp(); SCENE.layout(null, 0, {}); return; }
     if (!S || S.ph === 'lobby') { renderLobby(); SCENE.layout(S, Math.max(me, 0), {}); return; }
+    $('#brandNm').textContent = GAMES[gid()].name;
     $('#roomtag').textContent = mode === 'local' ? 'Practice' : S.qp ? 'Quick Play' : 'Room ' + code;
     SCENE.layout(S, me, { spectator: me < 0 });
     const w = waiting(S); SCENE.setFocus(w.length ? w[0].who : S.turn);
     processLog();
-    renderChips(); renderHand(); renderBar(); renderRoll(); checkPrompts(); renderWin();
+    renderChips(); renderHand(); renderBar(); renderRoll(); checkPrompts(); renderWin(); renderEmoBtn();
+    awayCheck(); COACH.check();
+    if (window.VICTORY) S.p.forEach(P => { if (P.vs && !fontsAsked.has(P.vs)) { fontsAsked.add(P.vs); VICTORY.loadFonts(P.vs); } });
   }
-  let justFirst = false;
+  let justFirst = false; const fontsAsked = new Set();
+  const GSND = { call: 'set', caught: 'no', took: 'stole', round: 'set', wild: 'build', trick: 'bank', rev: 'skip', open: 'prop', keep: 'tap', color: 'tap' };   // the other games' moments, with this pack's sounds
   function processLog() {
     const me = seat();
     S.log.forEach(e => {
       if (e.n <= lastLogN) return; lastLogN = e.n;
       const P = S.p[e.p];
-      HIST.push({ m: e.m, hue: P ? P.hu : null }); if (HIST.length > 60) HIST.shift();
+      if (e.k !== 'turn' || gid() === 'deal') HIST.push({ m: e.m, hue: P ? P.hu : null }); if (HIST.length > 60) HIST.shift();
       if (e.k !== 'turn' && e.k !== 'shuf') { if (e.k === 'dice' || e.k === 'first' || e.k === 'tie') setTimeout(() => ticker(e.m, P ? P.hu : null), 1300); else ticker(e.m, P ? P.hu : null); }
-      SCENE.focus(e.p, e.k); SND.play(e.k === 'turn' ? (e.p === me ? 'turn' : 'draw') : e.k);
-      if (e.k === 'set') { SCENE.burst(e.p, COL[e.x] && COL[e.x].hex); if (e.p === me) banner('Set complete!', COL[e.x].n + ' · ' + fullColors(S.p[me]).length + ' of 3'); }
+      SCENE.focus(e.p, e.k); SND.play(e.k === 'turn' ? (e.p === me ? 'turn' : gid() === 'deal' ? 'draw' : '') : GSND[e.k] || e.k);
+      if (e.k === 'set') { SCENE.celebrate(e.p, COL[e.x] && COL[e.x].hex); if (e.p === me) banner('Set complete!', COL[e.x].n + ' · ' + fullColors(S.p[me]).length + ' of 3'); }
       if (e.k === 'paid' && e.x >= 0 && e.m.includes(' pays ')) SCENE.coins(e.p, e.x, 6);
-      if (e.k === 'turn' && e.p === me && !justFirst) banner('Your turn!', 'Play up to 3 cards');
+      if (e.k === 'turn' && e.p === me && !justFirst && gid() === 'deal') banner('Your turn!', 'Play up to 3 cards');
       justFirst = e.k === 'first';
       if (e.k === 'no') banner('Nope!', P ? P.n : '');
+      if (e.k === 'call') banner('Last call!', P ? P.n : '');
+      if (e.k === 'caught') banner('Caught!', e.m);
+      if (e.k === 'took' && e.p === me) banner('Draw ' + e.x, 'You lose this turn');
+      if (e.k === 'wild' && LCOL[e.x]) banner(LCOL[e.x].n + '!', P ? P.n + ' picks the color' : '');
+      if (e.k === 'round') SCENE.celebrate(e.p, null);
+      if (e.k === 'trick' && e.x >= 10) banner('+' + e.x, P ? P.n + ' takes the trick' : '');
       if (e.k === 'brk') banner('Takeover!', P ? P.n + ' strikes' : '');
-      if (e.p >= 0) { const rk = { set: 'cheer', win: 'cheer', stole: 'cheer', first: 'cheer', no: 'cheer', brk: 'wave', paid: 'sad', turn: 'wave', rent: 'wave', debt: 'wave', bday: 'cheer' }[e.k]; if (rk) SCENE.react(e.p, rk); }
+      if (e.k === 'skipped') banner('Skipped!', P ? (e.p === me ? 'You lose this turn' : P.n + ' loses a turn') : '');
+      if (e.k === 'picked' && e.x && typeof e.x === 'object') {
+        if (e.p === me) toast('You pickpocketed ' + cardName(e.x.c), null, P && P.hu);
+        else if (e.x.t === me) toast((P ? P.n : 'Someone') + ' took your ' + cardName(e.x.c), 'err');
+      }
+      if (e.p >= 0) { const rk = { call: 'cheer', caught: 'sad', took: 'sad', round: 'cheer', wild: 'wave', trick: e.x >= 10 ? 'cheer' : '', picked: 'cheer', skipped: 'sad', skip: 'wave', stole: 'cheer', set: 'cheer', win: 'cheer', first: 'cheer', no: 'cheer', brk: 'wave', paid: 'sad', turn: 'wave', rent: 'wave', debt: 'wave', bday: 'cheer' }[e.k]; if (rk) SCENE.react(e.p, rk); }
+      botEmoteFor(e);
       if (e.k === 'dice') { SCENE.rollDie(e.p, e.x); if (e.p === me) rolling = false; }
       if (e.k === 'tie') setTimeout(() => banner('Tie!', 'Tied players roll again'), 1300);
       if (e.k === 'first') { setTimeout(() => banner((P ? (e.p === me ? 'You go' : P.n + ' goes') : '') + ' first!', 'Rolled a ' + e.x), 1400); SCENE.clearDice(3.2); }
-      if (e.k === 'win') { SCENE.burst(e.p, null, 120); SCENE.burst(-1, null, 220); SND.play('win'); }
+      if (e.k === 'win') { SCENE.celebrate(e.p, null, true); SCENE.burst(-1, null, 220); SND.play('win'); }
     });
   }
   function renderChips() {
     const me = seat(); const n = S.p.length; const order = S.p.map((_, i) => (Math.max(me, 0) + i) % n);
     $('#chips').innerHTML = order.map(i => {
       const P = S.p[i]; const fc = fullColors(P).length;
-      return `<button class="chip ${S.turn === i && S.ph === 'play' ? 'turn' : ''} ${P.away ? 'away' : ''}" data-p="${i}" aria-label="View ${esc(P.n)}’s table"><span class="av" style="border-color:${hsl(P.hu)}"><img alt="" src="${avImg(P.av)}"></span><span class="nm">${esc(P.n)}${i === me ? ' (you)' : ''}${P.bot ? ' · ' + DE.LV[DE.botLevel(P)].toLowerCase() + ' bot' : ''}</span><span class="st">${P.h.length} card${P.h.length === 1 ? "" : "s"} · ${money(bankTotal(P))}<span class="sets">${[0, 1, 2].map(k => `<i class="${k < fc ? 'f' : ''}"></i>`).join('')}</span></span></button>`;
+      return `<button class="chip ${S.turn === i && S.ph === 'play' ? 'turn' : ''} ${P.away ? 'away' : ''}" data-p="${i}" aria-label="View ${esc(P.n)}’s table"><span class="av" style="border-color:${hsl(P.hu)}"><img alt="" src="${avImg(P.av)}"></span><span class="nm">${esc(P.n)}${i === me ? ' (you)' : ''}${P.bot ? ' · ' + DE.LV[DE.botLevel(P)].toLowerCase() + ' bot' : ''}</span><span class="st">${P.h.length} card${P.h.length === 1 ? "" : "s"} ${gid() === 'lastcall' ? (S.x ? ' · ' + S.x.sc[i] + ' pts' : '') : gid() === 'briscola' ? ' · ' + GAMES.briscola.sidePts(S, i) + ' pts' + (n === 4 && me >= 0 && i === (me + 2) % 4 ? ' · partner' : '') : ' · ' + money(bankTotal(P)) + `<span class="sets">${[0, 1, 2].map(k => `<i class="${k < fc ? 'f' : ''}"></i>`).join('')}</span>`}</span></button>`;
     }).join('');
   }
   const TORD = { p: 0, w: 1, m: 2, r: 3, a: 4 };
@@ -718,15 +1135,15 @@
     const me = seat(); const el = $('#hand');
     if (me < 0) { el.innerHTML = ''; return; }
     const P = S.p[me];
-    const ids = P.h.slice().sort((a, b) => (TORD[D[a].t] - TORD[D[b].t]) || (D[a].c || D[a].a || '').localeCompare(D[b].c || D[b].a || '') || D[b].v - D[a].v);
+    const g = gid(), ids = P.h.slice().sort(g === 'lastcall' ? (a, b) => (D[a].c < 0 ? 9 : D[a].c) - (D[b].c < 0 ? 9 : D[b].c) || a - b : g === 'briscola' ? (a, b) => D[a].c - D[b].c || D[b].v - D[a].v || b - a : (a, b) => (TORD[D[a].t] - TORD[D[b].t]) || (D[a].c || D[a].a || '').localeCompare(D[b].c || D[b].a || '') || D[b].v - D[a].v);
     const n = ids.length; const avail = Math.min(innerWidth - (innerWidth > 700 ? 220 : 20), 1000);
     const cw = innerWidth < 600 ? 74 : innerHeight < 700 ? 90 : 106;
     const ov = n * cw > avail ? (avail - n * cw) / Math.max(n - 1, 1) : -14;
-    const live = freeTurn() && S.plays < 3; el.classList.toggle('mine', live);
+    const live = freeTurn() && (g !== 'deal' || S.plays < 3), ok = id => live && (g === 'deal' || canPlay(id)); el.classList.toggle('mine', live);
     let k = 0;
     el.innerHTML = ids.map((id, i) => {
       const off = i - (n - 1) / 2; const isNew = !prevHand.has(id);
-      return `<button class="hc ${isNew ? 'new' : ''} ${live ? 'live' : ''}" data-id="${id}" aria-label="${esc(cardName(id))}" style="--cw:${cw}px;--ov:${ov}px;--r:${(off * 2.2).toFixed(1)}deg;--y:${(Math.abs(off) ** 2 * 0.7).toFixed(1)}px;background-image:url(${ART.faceURL(id)});${isNew ? 'animation-delay:' + (0.35 + (k++) * 0.09) + 's' : ''}"></button>`;
+      return `<button class="hc ${P.fn && P.fn !== 'default' ? 'foil' : ''} ${isNew ? 'new' : ''} ${ok(id) ? 'live' : live && g !== 'deal' ? 'dim' : ''}" data-id="${id}" aria-label="${esc(cardName(id))}" style="--cw:${cw}px;--ov:${ov}px;--r:${(off * 2.2).toFixed(1)}deg;--y:${(Math.abs(off) ** 2 * 0.7).toFixed(1)}px;background-image:url(${FINISH.shot(id, P.fn)});${isNew ? 'animation-delay:' + (0.35 + (k++) * 0.09) + 's' : ''}"></button>`;
     }).join('');
     prevHand = new Set(ids);
   }
@@ -734,16 +1151,32 @@
     const me = seat(); const st = $('#status');
     const pips = '<span class="pips">' + [0, 1, 2].map(i => `<i class="${i < S.plays ? 'u' : ''}"></i>`).join('') + '</span>';
     let txt = '';
-    if (S.ph === 'over') txt = esc(S.p[S.win].n) + ' wins!';
+    if (S.ph === 'over') txt = S.draw ? 'It’s a draw!' : esc(S.p[S.win].n) + ' wins!';
     else if (S.pend) { const w = waiting(S).map(x => x.who); txt = w.includes(me) ? 'Your answer is needed' : 'Waiting for ' + esc([...new Set(w)].map(i => S.p[i].n).join(', ')); }
     else if (S.ph === 'roll') txt = 'Rolling for first turn';
+    else if (gid() === 'lastcall') {
+      const X = S.x, C = LCOL[X.col], who = esc(S.p[S.turn].n), mine = S.turn === me;
+      txt = X.rest ? 'Next round soon' : X.ch ? (mine ? 'Draw 4 or challenge' : who + ' faces +4') : mine ? (X.col < 0 ? 'Pick a color' : X.drew >= 0 ? 'Play it or keep it' : 'Your turn') : who + '’s turn';
+      if (C) { const t = D[S.disc[S.disc.length - 1]]; txt += ` <span class="colr" style="background:${C.hex}">${C.n}${t.c < 0 ? '' : ' ' + (t.k === 'n' ? t.v : DE.LACT[t.k])}</span>`; }
+      if (S.p.length > 2) txt += ` <span class="piles" title="Direction of play">${S.dir < 0 ? '↺ right' : '↻ left'}</span>`;
+    } else if (gid() === 'briscola') {
+      const X = S.x, full = X.trick.length === S.p.length;
+      txt = full ? (S.turn === me ? 'You take' : esc(S.p[S.turn].n) + ' takes') + ' the trick' : S.turn === me ? (X.trick.length ? 'Your turn' : 'You lead') : esc(S.p[S.turn].n) + (X.trick.length ? '’s turn' : ' leads');
+      txt += ` <span class="colr" style="background:${BSUIT[X.tr].hex}">Trump: ${BSUIT[X.tr].n}</span>`;
+    }
     else if (S.turn === me) txt = 'Your turn ' + pips + (S.plays >= 3 ? ' End your turn' : ' ' + (3 - S.plays) + ' play' + (3 - S.plays === 1 ? '' : 's') + ' left');
     else txt = esc(S.p[S.turn].n) + '’s turn ' + pips;
+    if (S.ph === 'play') txt += ` <span class="piles" title="Cards left in the draw pile${S.disc.length && gid() === 'deal' ? '. Last discard: ' + esc(cardName(S.disc[S.disc.length - 1])) : ''}">Pile ${S.deck.length}</span>`;
     if (me < 0) txt = 'Watching · ' + txt;
+    if (me >= 0 && S.p[me].afk && S.ph === 'play') txt = 'A bot is playing for you. Play any card to take back over.';
+    const at = afkTarget(); if (at >= 0) txt += ` <button class="afk" data-afk="${esc(S.p[at].id)}">Let a bot play for ${esc(S.p[at].n)}</button>`;
     st.innerHTML = txt;
-    $('#bEnd').style.display = freeTurn() ? '' : 'none';
+    const lcb = gid() === 'lastcall' && S.x ? lcMain() : null, cb = gid() === 'lastcall' && S.x ? lcCall() : null, bc = $('#bCall');
+    bc.style.display = cb ? '' : 'none'; if (cb) { bc.textContent = cb.t; bc.classList.toggle('hot', !!cb.hot); bc.onclick = () => { SND.play('tap'); const b = lcCall(); if (b) send(b.m); }; }
+    $('#bEnd').textContent = lcb ? lcb.t : 'End turn';
+    $('#bEnd').style.display = (gid() === 'deal' ? freeTurn() : lcb) ? '' : 'none';
     $('#bEnd').classList.toggle('gold', freeTurn() && S.plays >= 3); $('#bEnd').classList.toggle('pri', !(freeTurn() && S.plays >= 3));
-    $('#bMine').style.display = me >= 0 && S.ph !== 'roll' ? '' : 'none';
+    $('#bMine').style.display = me >= 0 && S.ph !== 'roll' && !(cb && innerWidth < 600) ? '' : 'none';
   }
   let rolling = false;
   const touchy = matchMedia('(pointer: coarse)').matches;
@@ -783,16 +1216,35 @@
   }
   let lastOver = '';
   let winHidden = false;   // set by "Look at the table"; the Results button brings the panel back
+  // Quick Play: play again with the people still at the table. On a server game everyone votes and it starts once
+  // they all have (or 15 s after the first vote); on a hosted game the host starts it for whoever is still here.
+  function againBtn() {
+    if (!S || !S.qp || S.ph !== 'over' || seat() < 0) return '';
+    if (onServer()) { const A = S.again, mine = A && A.by.includes(myPid); const n = A ? A.by.length : 0; return `<button class="pri" id="bSame" ${mine ? 'disabled' : ''}>${mine ? 'Waiting for the others\u2026 (' + n + ')' : 'Play again with this table' + (n ? ' (' + n + ' in)' : '')}</button>`; }
+    return mode === 'host' ? '<button class="pri" id="bSame">Play again with this table</button>' : '';
+  }
+  const brScore = () => {
+    const N = S.p.length, B = GAMES.briscola, T = N === 4 ? [[0, 2], [1, 3]] : S.p.map((_, i) => [i]);
+    return '<table class="score">' + T.map(t => ({ n: t.map(i => S.p[i].n).join(' and '), v: B.sidePts(S, t[0]) })).sort((a, b) => b.v - a.v).map(q => `<tr><td>${esc(q.n)}</td><td>${q.v}</td></tr>`).join('') + '</table>';
+  };
   function renderWin() {
     const box = $('#win');
     $('#bRes').style.display = S.ph === 'over' && winHidden ? '' : 'none';
     if (S.ph !== 'over') { box.classList.remove('on'); winHidden = false; return; }
     if (winHidden) { box.classList.remove('on'); return; }
-    const W = S.p[S.win]; const me = seat();
+    const W = S.p[S.win] || S.p[0], me = seat(), iWon = DE.won(S, me), g = gid();
     const ok = S.code + ':' + S.win + ':' + (S.log.length ? S.log[S.log.length - 1].n : 0);
     if (ok !== lastOver) { lastOver = ok; if (window.ADS) ADS.gameOver(); }
-    $('#winIn').innerHTML = `<h1>${S.win === me ? 'You win!' : esc(W.n) + ' wins!'}</h1><p class="tag" style="margin:0">Three complete sets: ${fullColors(W).map(c => COL[c].n).join(', ')}.</p>
-      <div class="row">${S.qp ? '<button class="pri" id="bQpAgain">Find another game</button>' : isHost() ? '<button class="pri" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>'}<button id="bLook">Look at the table</button><button id="bQuit">Leave</button></div>`;
+    $('#winIn').innerHTML = `<h1>${S.draw ? 'It’s a draw!' : iWon ? 'You win!' : g === 'briscola' && S.p.length === 4 ? esc(W.n + ' and ' + S.p[(S.win + 2) % 4].n) + ' win!' : esc(W.n) + ' wins!'}</h1>${g === 'lastcall' ? scoreHTML() : g === 'briscola' ? brScore() : `<p class="tag" style="margin:0">Three complete sets: ${fullColors(W).map(c => COL[c].n).join(', ')}.</p>`}
+      <div class="row">${S.qp ? againBtn() + '<button class="' + (againBtn() ? '' : 'pri') + '" id="bQpAgain">Find another game</button>' : isHost() ? '<button class="pri" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>'}<button id="bLook">${box.classList.contains('vs') ? 'Table' : 'Look at the table'}</button><button id="bQuit">Leave</button></div>`;
+    // the winner's victory screen, layered over the panel; none, or an unknown id, leaves the default panel as is
+    const vk = ok + ':' + (W.vs || '');
+    if (box.dataset.vk !== vk) {
+      box.dataset.vk = vk; const old = box.querySelector('.vsk'); if (old) old.remove();
+      let sk = null; try { sk = window.VICTORY && !S.draw && g === 'deal' ? VICTORY.build(W.vs, { name: W.n, me: S.win === me, sets: fullColors(W).length }) : null; } catch (e) { sk = null; }
+      box.classList.toggle('vs', !!sk); if (sk) box.prepend(sk);
+      const lb = $('#bLook'); if (lb) lb.textContent = sk ? 'Table' : 'Look at the table';
+    }
     box.classList.add('on');
   }
   function noHostText() {
@@ -805,19 +1257,20 @@
   function renderLobby() {
     $('#lCode').textContent = code || '';
     const host = mode === 'host';
-    const list = S ? S.p : [];
+    const list = S ? S.p : [], mx = maxP();
+    $('#lGame').parentElement.style.display = S ? '' : 'none'; if (S) $('#lGame').innerHTML = gBtns(gid(), !host); $('#lPl').textContent = 'Players (2 to ' + mx + ')';
     $('#lPlayers').innerHTML = list.length ? list.map((P, i) => `<li><img class="avi" alt="" src="${avImg(P.av)}" style="border-color:${hsl(P.hu)}"><span>${esc(P.n)}<br><small style="opacity:.7;font-weight:700">${esc(AV.LIST[P.av | 0].name)}</small></span>${P.id === myPid ? '<span class="tagx">you</span>' : ''}${P.id === S.host ? '<span class="tagx">host</span>' : ''}${P.bot ? (host ? `<button class="lvb" data-lvp="${i}" aria-label="${esc(P.n)} is a ${DE.LV[DE.botLevel(P)]} bot. Tap to change">${DE.LV[DE.botLevel(P)]} bot</button>` : `<span class="tagx">${DE.LV[DE.botLevel(P)]} bot</span>`) : ''}${addFriendBtn(P)}${host && P.id !== myPid ? `<button data-kick="${i}" aria-label="Remove ${esc(P.n)}">Remove</button>` : ''}</li>`).join('') : '<li>Connecting to the room…</li>';
     const me = seat();
     $('#lWait').textContent = !S ? noHostText()
-      : host ? (list.length < 2 ? 'Waiting for friends to join. You can also add bots.' : 'Ready when you are.')
-        : me < 0 ? (list.length >= 5 ? 'This room is full.' : 'Joining…') : 'Waiting for ' + (S.p.find(p => p.id === S.host) || { n: 'the host' }).n + ' to start.';
+      : host ? (list.length < 2 ? 'Waiting for friends to join. You can also add bots.' : list.length > mx ? GAMES[gid()].name + ' is for up to ' + mx + ' players. Pick another game or make room.' : gid() === 'briscola' && list.length === 4 ? 'Two teams: players 1 and 3 against 2 and 4.' : 'Ready when you are.')
+        : me < 0 ? (list.length >= mx ? 'This room is full.' : 'Joining…') : 'Waiting for ' + (S.p.find(p => p.id === S.host) || { n: 'the host' }).n + ' to start.';
     const myP0 = S && S.p.find(p => p.id === myPid);
     const lp = $('#lAvPick'); lp.parentElement.style.display = myP0 ? '' : 'none';
     if (myP0) lp.innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="${myP0.av === i}" class="${S.p.some(p => p !== myP0 && p.av === i) ? 'taken' : ''}" title="${esc(d.name)}"><img alt="${esc(d.name)}" src="${avImg(i)}"></button>`).join('');
     $('#bAddBot').style.display = host ? '' : 'none'; $('#bStart').style.display = host ? '' : 'none';
     $('#bInvFr').style.display = window.SOCIAL && SOCIAL.available && !(S && S.qp) && !AGE.minor ? '' : 'none';
     $('#lShare').textContent = window.SOCIAL && SOCIAL.signedIn ? 'Invite friends in one tap, or text anyone the room code.' : 'Text friends the room code. They enter it under Join a room.';
-    $('#bAddBot').disabled = list.length >= 5; $('#bStart').disabled = list.length < 2;
+    $('#bAddBot').disabled = list.length >= mx; $('#bStart').disabled = list.length < 2 || list.length > mx;
   }
 
   // ---------------- menu & flows ----------------
@@ -832,66 +1285,114 @@
     $('#bCreate').disabled = !ok; $('#bJoin').disabled = !ok; $('#bQuick').disabled = !ok;
   }
   function setupMenu() {
-    $('#iName').value = myName;
     {
       const C = window.DE_CONFIG || {}, nat = window.ADS && ADS.native;
       $('#bCopy').textContent = (nat || canText()) ? 'Text invite' : 'Copy invite';
       $('#bInfo').onclick = $('#bInfoG').onclick = showInfo;
     }
-    const av = () => { const a = $('#mAv'); a.src = avImg(myAv); $('#bUserAv').src = avImg(myAv); $('#bUser').style.borderColor = hsl(myHue); a.style.borderColor = hsl(myHue); $('#avName').textContent = AV.LIST[myAv].name + ' \u00b7 ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv)); };
-    $('#avPick').innerHTML = AV.LIST.map((d, i) => `<button data-av="${i}" aria-pressed="false" title="${esc(d.name)}" aria-label="${esc(d.name)}"><img alt="" src="${avImg(i)}"></button>`).join('');
-    $('#avPick').onclick = e => { const b = e.target.closest('button'); if (!b) return; myAv = +b.dataset.av; ls.set('de-av', myAv); av(); syncProf(); SND.play('tap'); };
     $('#lAvPick').onclick = e => {
       const b = e.target.closest('button'); if (!b || !S) return; myAv = +b.dataset.av; ls.set('de-av', myAv); syncProf();
       const P = S.p.find(p => p.id === myPid); if (!P) return;
       if (mode === 'host') { P.av = DE.freeAvatar(S, myAv, P); commit(); } else { setPres({ av: myAv }); }
     };
-    $('#iName').addEventListener('input', av);
-    const fan = [D.findIndex(d => d.a === 'brk'), D.findIndex(d => d.t === 'p' && d.c === 'db'), D.findIndex(d => d.t === 'm' && d.v === 10), D.findIndex(d => d.t === 'w' && d.multi), D.findIndex(d => d.a === 'no')];
-    $('#mFan').innerHTML = fan.map((id, i) => { const o = i - 2; return `<div class="fc" style="transform:translate(-50%,-50%) translateX(${o * 26}%) translateY(${Math.abs(o) * 7}%) rotate(${o * 11}deg);z-index:${5 - Math.abs(o)}"><img alt="" src="${ART.faceURL(id)}"></div>`; }).join('');
-    const sw = $('#swatches'); sw.innerHTML = HUES.map(h => `<button aria-label="Color" aria-pressed="${h === myHue}" data-h="${h}" style="background:${hsl(h)}"></button>`).join('');
-    sw.onclick = e => { const b = e.target.closest('button'); if (!b) return; myHue = +b.dataset.h; sw.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); av(); }; av();
-    // Profile sheet: name, color and avatar live behind the round icon at the top left.
-    const prof = $('#prof');
-    document.body.appendChild(prof); document.body.appendChild($('#toasts'));
+    drawGame(); $('#gPick').onclick = e => { const b = e.target.closest('button'); if (b) { SND.play('tap'); setGame(b.dataset.g); } };
+    $('#lGame').onclick = e => { const b = e.target.closest('button'); if (!b || mode !== 'host' || !S || S.ph !== 'lobby') return; SND.play('tap'); setGame(b.dataset.g); S.g = pickG; commit(); };
+    document.body.appendChild($('#toasts'));
+    // Title screen tabs (Play · Locker · Friends) and the Locker. The round avatar at the top left opens the Locker.
+    LOCKER.init({
+      me: () => ({ name: myName, hue: myHue, av: myAv }),
+      nameInput: v => { syncMe(); },
+      setName: () => { saveName(); applyLoadout(); },
+      setAv: i => { myAv = i | 0; ls.set('de-av', myAv); syncProf(); },
+      setHue: h => { myHue = h | 0; ls.set('de-hue', myHue); syncProf(); },
+      taken: () => { const t = new Set(); if (S && S.ph === 'lobby' && mode !== 'menu') S.p.forEach(P => { if (P.id !== myPid) t.add(P.av | 0); }); return t; },
+      inLobby: () => mode !== 'menu',
+      close: () => setProf(false),
+      changed: k => { if (k === 'quickchat' || k === 'all') fillQuick(); applyLoadout(); syncMe(); ls.set('de-loadout-at', String(Date.now())); backupSoon(); },
+      avImg, hsl, HUES, tap: () => SND.play('tap'), sound: k => SND.play(k),
+      // hear a pack before equipping it
+      trySound(pack, k) { SND.ensure(); const was = SND.pack; SND.pack = pack; SND.play(k); SND.pack = was; }, toast: m => toast(m),
+    });
+    if (window.PROFILE) PROFILE.init({
+      avImg, hsl, tap: () => SND.play('tap'), toast: m => toast(m), pick: o => pick(o),
+      me: () => ({ name: myName, hue: myHue, av: myAv }),
+      fc: () => myFc(), signedIn: () => !!(window.SOCIAL && SOCIAL.signedIn),
+      friends: () => (window.SOCIAL && SOCIAL.state && SOCIAL.state.friends) || [],
+      friendBadge: () => (window.SOCIAL && SOCIAL.state && (SOCIAL.state.inReq || []).length) || 0,
+      openTab: t => { setTab(t); },
+      info: () => showInfo(),
+      rules: () => showRules(),
+      version: () => 'Deal Estate' + ' \u00b7 ' + ((document.querySelector('script[src*="app.js"]') || {}).src || '').replace(/.*v=/, ''),
+      settings: () => ({ botLv, botN, snd: SND.on, chatPop: CHAT.pops, blocked: CHAT.blockedNames.size, gfx: GFX.mode, ...PREF }),
+      setSetting: (k, v) => {
+        if (k === 'botLv') { botLv = v; ls.set('de-lv', v); redrawPractice(); }
+        else if (k === 'botN') { botN = v; ls.set('de-bots', v); redrawPractice(); }
+        else if (k === 'snd') { SND.on = !!v; ls.set('de-snd', v ? '1' : '0'); const b = $('#bSnd'); if (b) b.setAttribute('aria-checked', SND.on); SND.ensure(); }
+        else if (k === 'chatPop') { CHAT.pops = !!v; ls.set('de-chatpop', v ? '1' : '0'); const b = $('#bChatOn'); if (b) b.setAttribute('aria-checked', CHAT.pops); }
+        else if (k === 'gfx') { GFX.setMode(v); if (SCENE.wake) SCENE.wake(); }
+        else if (k in PREF) { PREF[k] = !!v; ls.set({ confirmEnd: 'de-confirm-end', emoOthers: 'de-emo-others', invites: 'de-invites', rmotion: 'de-rmotion' }[k], v ? '1' : '0'); if (k === 'rmotion') applyMotion(); }
+      },
+      blocked: async () => {
+        for (;;) {
+          const names = [...CHAT.blockedNames];
+          if (!names.length) { toast('No blocked players'); return; }
+          const v = await pick({ title: 'Blocked players', sub: 'Their chat and emotes are hidden. Tap a name to unblock.', buttons: names.slice(-30).reverse().map(n => ({ label: n, right: 'Unblock', value: n })) });
+          if (!v) return;
+          CHAT.blockedNames.delete(v); saveBlocks(); toast(v + ' unblocked');
+        }
+      },
+      closed: () => { },
+    });
     setProf = (on, tab) => {
-      const was = !prof.hidden; prof.hidden = !on; $('#bUser').setAttribute('aria-expanded', on);
-      if (on) { av(); setTab(tab || (was ? profTab : 'me')); if (!was) setTimeout(() => $('#profOk').focus(), 0); }
-      else if (was) { saveName(); if (mode === 'menu') $('#bUser').focus(); }
+      if (!on) { if (!$('#locker').hidden || !$('#friends').hidden) { saveName(); LOCKER.close(); $('#friends').hidden = true; } if (mode === 'menu') setTab('play'); else render(); SCENE.setPaused && SCENE.setPaused(false); return; }
+      setTab(tab === 'fr' ? 'friends' : 'locker');
     };
-    const setTab = t => { profTab = t; const fr = t === 'fr'; $('#paneMe').hidden = fr; $('#paneFr').hidden = !fr; $('#tabMe').setAttribute('aria-pressed', !fr); $('#tabMe').setAttribute('aria-selected', !fr); $('#tabFr').setAttribute('aria-pressed', fr); $('#tabFr').setAttribute('aria-selected', fr); $('#profH').textContent = fr ? 'Friends' : 'Profile'; if (fr) renderFriends(); };
-    $('#tabMe').onclick = () => { SND.play('tap'); setTab('me'); };
-    $('#tabFr').onclick = () => { SND.play('tap'); saveName(); setTab('fr'); };
-    $('.ptabs').style.display = window.SOCIAL && SOCIAL.available ? '' : 'none';
+    $('#mtabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (!b) return; SND.play('tap'); setTab(b.dataset.tab); };
     $('#paneFr').onclick = onFriendsClick;
     $('#paneFr').onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'frCode') { e.preventDefault(); onFriendsClick({ target: $('[data-fa=add]') }); } };
-    $('#bUser').onclick = () => { SND.play('tap'); setProf(true, 'me'); };
-    $('#profX').onclick = $('#profOk').onclick = () => setProf(false);
-    prof.onclick = e => { if (e.target === prof) setProf(false); };
-    $('#iName').onkeydown = e => { if (e.key === 'Enter') setProf(false); };
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !prof.hidden) setProf(false); });
-    // Practice card: the whole card starts a game, except taps on its player count and difficulty pickers.
-    const bc = $('#botCount'); const drawBc = () => { bc.innerHTML = [2, 3, 4, 5].map(n => `<button type="button" data-n="${n - 1}" aria-pressed="${n - 1 === botN}" aria-label="${n} players">${n}</button>`).join(''); };
-    drawBc(); bc.onclick = e => { const b = e.target.closest('button'); if (!b) return; botN = +b.dataset.n; ls.set('de-bots', botN); drawBc(); SND.play('tap'); };
-    const bl = $('#botLv'); const drawLv = () => { bl.innerHTML = DE.LV.map((n, i) => `<button type="button" data-lv="${i}" aria-pressed="${i === botLv}" title="${esc(LV_HINT[i])}">${n}</button>`).join(''); };
-    drawLv(); bl.onclick = e => { const b = e.target.closest('button'); if (!b) return; botLv = +b.dataset.lv; ls.set('de-lv', botLv); drawLv(); SND.play('tap'); };
-    if (!myName) setTimeout(() => { if (prof.hidden && $('#menu').style.display !== 'none') setProf(true); }, 400);
-    $('.mopts').addEventListener('click', e => e.stopPropagation());
-    $('#bBots').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); e.currentTarget.click(); } };
+    $('#friends').addEventListener('click', e => { if (e.target.id === 'frDone') setProf(false); });
+    $('#bUser').onclick = () => { SND.play('tap'); if (window.PROFILE) PROFILE.open(); else setTab('locker'); };
+    $('#bLobbyLocker').onclick = () => { SND.play('tap'); setTab('locker'); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && mode !== 'menu' && (!$('#locker').hidden || !$('#friends').hidden)) setProf(false); });
+    $('#iName').value = myName; syncMe(); setTab('play');
+    // Practice card: opens the selector; its Play button starts right away with the last choices.
+    redrawPractice = () => { $('#botSum').innerHTML = (bots() + 1) + ' players \u00b7 ' + DE.LV[botLv] + ' <u>Change</u>'; if (!$('#prac').hidden) drawPrac(); };
+    redrawPractice();
+    $('#bBots').onclick = () => { SND.play('tap'); setPrac(true); };
+    $('#pracX').onclick = () => { SND.play('tap'); setPrac(false); };
+    const setBots = n => { botN = n; ls.set('de-bots', botN); redrawPractice(); SND.play('tap'); };
+    $('#botCount').onclick = e => { const b = e.target.closest('button'); if (b) setBots(+b.dataset.n); };
+    $('#botLv').onclick = e => { const b = e.target.closest('button'); if (!b) return; botLv = +b.dataset.lv; ls.set('de-lv', botLv); redrawPractice(); SND.play('tap'); };
+    // an empty seat adds a bot; a seated bot leaves, unless it is the only one
+    $('#pracSeats').onclick = e => {
+      const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.seat, n = bots();
+      if (i >= n) { crew.splice(n, 0, crew.splice(i, 1)[0]); setBots(n + 1); }
+      else if (n > 1) { crew.push(crew.splice(i, 1)[0]); setBots(n - 1); }
+      else toast('You need at least one bot to play');
+    };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheetRes && !$('#prac').hidden) setPrac(false); });
+    if (!myName) setTimeout(() => { if (mode === 'menu' && $('#locker').hidden) { setTab('locker'); $('#iName').focus(); } }, 400);
     const m = /^#r-([a-z0-9]{4,6})$/i.exec(location.hash || '');
     if (m) { $('#iCode').value = m[1].toUpperCase(); const j = $('#joinHint'); j.style.display = ''; j.textContent = 'You’re invited to room ' + m[1].toUpperCase() + '. Press Join to hop in.'; }
+    // The app was closed in the middle of a game: offer to go back to it (the seat is kept for this player id).
+    if (!m) { let lr = null; try { lr = JSON.parse(ls.get('de-last-room') || 'null'); } catch (e) { }
+      if (lr && /^[A-Z0-9]{4,6}$/.test(lr.c) && Date.now() - lr.t < 3 * 3600e3) setTimeout(async () => {
+        if (mode !== 'menu') return;
+        const v = await pick({ title: 'Back to your game?', sub: 'You were in room ' + lr.c + ' when the game closed. Your seat is kept while the game is running.', buttons: [{ label: 'Rejoin room ' + lr.c, cls: 'pri', value: 1 }], closeLabel: 'Not now' });
+        if (v && mode === 'menu') joinRoom(lr.c); else if (!v) ls.set('de-last-room', '');
+      }, 900); }
     $('#bQuick').onclick = () => startQuickPlay();
     $('#bQpCancel').onclick = () => leave();
     // Searching alone for a while: offer a game with bots now instead of waiting for another player.
     $('#bQpBots').onclick = () => {
       if (!qp || qp.phase !== 'search' || mode !== 'qp') return;
       if (qp.h) qp.h.cancel(); qp = null;
-      startPractice(Math.max(1, QPC.tableSize - 1), DE.botLevel({ bot: 1, lv: QPC.botLevel }));
+      startPractice(Math.min(GAMES[pickG].max, Math.max(2, QPC.tableSize)) - 1, DE.botLevel({ bot: 1, lv: QPC.botLevel }));
     };
     $('#bCreate').onclick = async () => {
       if (!await agreeTerms()) return;
       saveName(); code = genCode(); mode = 'host';
-      S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv); lastLogN = 0;
+      S = DE.newGame(code, myPid); S.g = pickG; DE.addPlayer(S, myPid, myName, myHue, 0, myAv); dressMe(S.p[0]); lastLogN = 0;
       await joinNet(code); setPres({ st: null }); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
       commit();
     };
@@ -901,20 +1402,31 @@
       joinRoom(c);
     };
     $('#iCode').onkeydown = e => { if (e.key === 'Enter') $('#bJoin').click(); };
-    $('#bBots').onclick = () => startPractice(botN, botLv);
-    $('#bAddBot').onclick = () => { if (mode !== 'host' || !S) return; const used = S.p.map(p => p.n); const nm = BOTS.find(n => !used.includes(n)) || 'Bot'; const hu = HUES.find(h => !S.p.some(p => p.hu === h)) || 0; DE.addPlayer(S, 'bot' + rid(5), nm, hu, 1, null, botLv); commit(); };
+    const playPractice = async crewIn => {
+      if (pickG === 'deal' && !ls.get('de-coached') && !STATS.all().length) {
+        ls.set('de-coached', '1');
+        const v = await pick({ title: 'First game?', sub: 'Play a guided game against two Easy bots, with tips as you go.', buttons: [{ label: 'Play with tips', cls: 'pri', value: 'tips' }, { label: 'No thanks, just play', value: 'plain' }] });
+        if (v === 'tips') { startPractice(2, 0); COACH.start(); COACH.check(); return; }
+        if (!v) return;
+      }
+      startPractice(bots(), botLv, crewIn);
+    };
+    $('#bBotsGo').onclick = () => playPractice();
+    $('#pracGo').onclick = () => { const c = crew.slice(0, bots()); setPrac(false); playPractice(c); };
+    $('#coach').onclick = e => { const b = e.target.closest('[data-co]'); if (!b) return; $('#coach').hidden = true; if (b.dataset.co === 'off') COACH.stop(); else setTimeout(() => COACH.check(), 400); };
+    $('#bAddBot').onclick = () => { if (mode !== 'host' || !S) return; const used = S.p.map(p => p.n); const nm = BOTS.find(n => !used.includes(n)) || 'Bot'; const hu = HUES.find(h => !S.p.some(p => p.hu === h)) || 0; if (DE.addPlayer(S, 'bot' + rid(5), nm, hu, 1, null, botLv)) dressBot(S.p[S.p.length - 1]); commit(); };
     $('#bInvFr').onclick = () => { SND.play('tap'); inviteSheet(); };
     $('#lPlayers').onclick = e => {
       const af = e.target.closest('[data-addf]'); if (af) { addFriendCode(af.dataset.addf, af); return; }
       const lb = e.target.closest('[data-lvp]');
       if (lb) { if (mode !== 'host' || !S || S.ph !== 'lobby') return; const P = S.p[+lb.dataset.lvp]; if (!P || !P.bot) return; P.lv = (DE.botLevel(P) + 1) % 3; botLv = P.lv; ls.set('de-lv', botLv); commit(); return; }
       const b = e.target.closest('[data-kick]'); if (!b || mode !== 'host') return; const P = S.p[+b.dataset.kick]; if (!P || P.id === myPid) return; if (!P.bot) kicked.add(P.id); S.p.splice(+b.dataset.kick, 1); commit(); };
-    $('#bStart').onclick = () => { if (!isHost()) return; prevHand = new Set(); const e = DE.start(S); if (e) toast(e, 'err'); else commit(); };
+    $('#bStart').onclick = () => { if (!isHost()) return; prevHand = new Set(); const e = startRoom(); if (e) toast(e, 'err'); else commit(); };
     $('#bCopy').onclick = () => {
       // Text invite, like other apps' invite buttons: open Messages with a short note that carries the room code.
       // The iOS app shows the Messages sheet over the game, so the room stays live while the host sends it.
       const C = window.DE_CONFIG || {}, c = (code || '').toUpperCase();
-      shareText('Join my Deal Estate game! Room code: ' + c + (C.appStoreUrl ? '\n' + C.appStoreUrl : ''), 'Invite copied: room ' + c, 'Room code: ' + c);
+      shareText('Join my ' + GAMES[gid()].name + ' game! Room code: ' + c + (C.appStoreUrl ? '\n' + C.appStoreUrl : ''), 'Invite copied: room ' + c, 'Room code: ' + c);
     };
     $('#bLeave').onclick = leave;
     $('#bQuitGame').onclick = async () => { const v = await pick({ title: 'Leave this game?', sub: mode === 'host' ? 'Another player will take over hosting.' : mode === 'local' ? 'This practice game will end.' : 'You can rejoin with the same room code from this tab.', buttons: [{ label: 'Leave', cls: 'pri', value: 1 }] }); if (v) leave(); };
@@ -923,16 +1435,25 @@
     $('#bMine').onclick = () => viewPlayer(seat());
     $('#chips').onclick = e => { const b = e.target.closest('.chip'); if (b) viewPlayer(+b.dataset.p); };
     $('#hand').onclick = e => { const b = e.target.closest('.hc'); if (b) onHandCard(+b.dataset.id); };
-    $('#bRules').onclick = $('#bRules2').onclick = showRules; $('#bLog').onclick = showHistory;
+    $('#status').onclick = e => { const b = e.target.closest('[data-afk]'); if (b) { b.disabled = true; askAfk(b.dataset.afk); } };
+    $('#bRules').onclick = showRules; $('#bLog').onclick = showHistory;
     const cam = $('#bCam'); cam.setAttribute('aria-checked', SCENE.auto !== false); cam.onclick = () => { const v = !SCENE.auto; SCENE.setAuto(v); cam.setAttribute('aria-checked', v); toast(v ? 'Camera follows the action' : 'Camera is yours: drag to orbit, scroll to zoom'); };
+    const tg = $('#bTags'), showTags = v => { SCENE.setTags(v); tg.setAttribute('aria-checked', v); };
+    showTags(ls.get('de-boardtags') !== '0');
+    tg.onclick = () => { const v = tg.getAttribute('aria-checked') !== 'true'; ls.set('de-boardtags', v ? '1' : '0'); showTags(v); };
     const snd = $('#bSnd'); snd.setAttribute('aria-checked', SND.on); snd.onclick = () => { SND.on = !SND.on; ls.set('de-snd', SND.on ? '1' : '0'); snd.setAttribute('aria-checked', SND.on); SND.ensure(); SND.play('tap'); };
     $('#win').onclick = async e => {
       const id = e.target.id;
       if ((id === 'bAgain' || id === 'bQuit' || id === 'bQpAgain') && window.ADS) await ADS.breakpoint();
       if (id === 'bQpAgain') { await leave(); startQuickPlay(); return; }   // natural break: at most one full-screen ad
+      if (id === 'bSame' && S && S.qp && S.ph === 'over') {
+        if (onServer()) { gameSend({ t: 'again' }); e.target.disabled = true; return; }
+        if (mode === 'host') { S.ph = 'lobby'; S.p = S.p.filter(P => (P.bot && !P.left) || P.id === myPid || NET.peers.some(x => x.presence.pid === P.id)); S.p.forEach(P => { P.h = []; P.b = []; P.s = []; P.afk = 0; }); S.deck = []; S.disc = []; S.pend = null; S.win = -1; S.roll = null; S.x = null; S.draw = 0; S.turn = 0; S.plays = 0; prevHand = new Set(); winHidden = false; qpFillAndStart(true); }
+        return;
+      }
       if (id === 'bAgain' && isHost() && S && S.ph === 'over') {
         if (mode === 'local') { prevHand = new Set(); DE.start(S); commit(); }
-        else { S.ph = 'lobby'; S.p.forEach(P => { P.h = []; P.b = []; P.s = []; }); S.deck = []; S.disc = []; S.pend = null; S.win = -1; S.roll = null; S.turn = 0; S.plays = 0; prevHand = new Set(); commit(); }
+        else { S.ph = 'lobby'; S.p.forEach(P => { P.h = []; P.b = []; P.s = []; }); S.deck = []; S.disc = []; S.pend = null; S.win = -1; S.roll = null; S.x = null; S.draw = 0; S.turn = 0; S.plays = 0; prevHand = new Set(); commit(); }
       }
       if (id === 'bLook') { winHidden = true; renderWin(); }
       if (id === 'bQuit') leave();
@@ -942,7 +1463,42 @@
   }
   // ---------------- account, friends & invites ----------------
   // Lives in the profile panel (avatar at the top left), Friends tab. Accounts are Sign in with Apple only.
-  let setProf = () => { }, profTab = 'me';
+  let setProf = () => { };
+  let curTab = 'play', lastMode = 'menu', redrawPractice = () => { };
+  // which title-screen tab is showing; from a lobby the Locker and Friends open full screen with a Done button
+  function setTab(t) {
+    curTab = t;
+    const inMenu = mode === 'menu';
+    const lk = t === 'locker', fr = t === 'friends';
+    if (lk) { if ($('#locker').hidden) LOCKER.open(); } else LOCKER.close();
+    $('#friends').hidden = !fr;
+    if (fr) { const pg = $('#friends .lk-page'); let d = $('#frDone'); if (!inMenu && !d) { d = document.createElement('button'); d.id = 'frDone'; d.className = 'gold'; d.textContent = 'Done'; d.style.cssText = 'float:right;min-height:38px'; pg.prepend(d); } if (d) d.hidden = inMenu; renderFriends(); }
+    document.querySelectorAll('#mtabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
+    document.body.classList.toggle('mtabs-on', inMenu);
+    if (SCENE.setPaused) SCENE.setPaused(lk || fr);
+    socialBadge();
+  }
+  // the top-left avatar, the Locker's dot and anything else that shows the player's look
+  function syncMe() {
+    if (!$('#bUserAv')) return;
+    $('#bUserAv').src = avImg(myAv); $('#bUser').style.borderColor = hsl(myHue);
+    if (window.LOCKER) { LOCKER.refresh(); }
+    socialBadge();
+  }
+  // the room hears about loadout changes: the host writes them into the game, a guest sends them in presence
+  function applyLoadout() {
+    if (!S || mode === 'menu') { showRoom(); syncMe(); return; }
+    const P = S.p.find(x => x.id === myPid);
+    if (mode === 'local' || mode === 'host') {
+      if (P && S.ph === 'lobby') { P.av = DE.freeAvatar(S, myAv, P); P.n = cleanName(myName); P.hu = myHue; }
+      if (P) dressMe(P);
+      if (mode === 'host' || S.ph === 'lobby') commit(); else render();
+    } else if (mode === 'client') setPres({ name: myName, hue: myHue, av: myAv, lo: myLo() });
+  }
+  const myLo = () => LOADOUT.seat();
+  function dressMe(P) { Object.assign(P, LOADOUT.seat()); if (isHost()) Object.assign(S, LOADOUT.room()); }
+  // bots get a random look so practice games show off the cosmetics
+  function dressBot(P) { Object.assign(P, LOADOUT.botSeat()); }
   const sentInv = new Set();      // friends invited to the current room
   const APPLE_LOGO = '<svg viewBox="0 0 17 20" aria-hidden="true"><path d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9C3.6 4.8 1.9 5.8 1 7.4c-1.9 3.3-.5 8.1 1.3 10.8.9 1.3 2 2.7 3.4 2.7 1.3-.1 1.9-.9 3.5-.9s2.1.9 3.5.8c1.4 0 2.4-1.3 3.2-2.6 1-1.5 1.4-2.9 1.4-3-.1 0-2.8-1-2.8-4.2zM11.6 3c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></svg>';
   const fmtCode = c => c ? c.slice(0, 3) + ' ' + c.slice(3) : '';
@@ -979,6 +1535,15 @@
     await joinNet(code); try { location.hash = 'r-' + code.toLowerCase(); } catch (e) { }
     render();
   }
+  // Watch a friend's game: a seat-less view with no hands shown. A server game is watched from the server;
+  // a hosted game by joining its room, where the host doesn't seat anyone once the game is running.
+  async function watchGame(room, gid, name) {
+    if (mode !== 'menu') { const v = await pick({ title: 'Leave this ' + (S && S.ph !== 'lobby' ? 'game' : 'room') + '?', sub: 'You’ll watch ' + name + '’s game.', buttons: [{ label: 'Leave and watch', cls: 'pri', value: 1 }] }); if (!v) return; await leave(); }
+    if (!NET.room) { toast('Online play isn’t ready yet. Check your connection.', 'err'); return; }
+    setProf(false); saveName(); code = String(room).toUpperCase(); mode = 'client'; S = null; lastLogN = 0;
+    if (gid && /^[a-z0-9]{20}$/.test(gid) && window.DE_SRV && DE_SRV.games) gameOpen(gid, '');
+    await joinNet(code); ls.set('de-last-room', ''); toast('Watching ' + name + '’s game'); render();
+  }
   const friendOf = aid => SOCIAL.state && SOCIAL.state.friends.find(f => f.aid === aid);
   // "Add friend" next to a signed-in player in a lobby or at the table
   function addFriendBtn(P) {
@@ -1006,13 +1571,15 @@
   function friendRow(f) {
     const myRoom = inMyLobby();
     let act = '';
-    if (f.on && f.st === 'lobby' && f.room && f.room !== code) act = `<button class="gold" data-fa="join" data-room="${esc(f.room)}" data-n="${esc(f.name)}">Join</button>`;
+    if (f.on && f.st === 'game' && f.room && f.room !== code) act = `<button class="ghost" data-fa="watch" data-room="${esc(f.room)}" data-g="${esc(f.g || '')}" data-n="${esc(f.name)}">Watch</button>`;
+    else if (f.on && f.st === 'lobby' && f.room && f.room !== code) act = `<button class="gold" data-fa="join" data-room="${esc(f.room)}" data-n="${esc(f.name)}">Join</button>`;
     else if (myRoom && f.on && f.room !== code) act = sentInv.has(f.aid + ':' + code) ? '<button class="ghost" disabled>Invited</button>' : `<button class="gold" data-fa="inv" data-aid="${esc(f.aid)}">Invite</button>`;
     else if (myRoom && !f.on) act = sentInv.has(f.aid + ':' + code) ? '<button class="ghost" disabled>Invited</button>' : `<button class="ghost" data-fa="inv" data-aid="${esc(f.aid)}">Invite</button>`;
     return `<li><span class="fr-av"><img alt="" src="${avImg(f.av)}" style="border-color:${hsl(f.hue)}"><i class="${f.on ? (f.st === 'game' || f.st === 'qp' ? 'busy' : 'on') : ''}"></i></span><span class="fr-nm"><b>${esc(f.name)}</b><small class="${f.on ? 'on' : ''}">${stText(f)}</small></span>${act}<button class="more" data-fa="more" data-aid="${esc(f.aid)}" aria-label="More for ${esc(f.name)}">&middot;&middot;&middot;</button></li>`;
   }
   function renderFriends() {
-    const el = $('#paneFr'); if (!el || el.hidden || !window.SOCIAL) return;
+    const el = $('#paneFr'); if (!el || $('#friends').hidden) return;
+    if (!window.SOCIAL || !SOCIAL.available) { el.innerHTML = '<div class="fr-hero"><h3>Play with friends</h3><p>Friends live in the Deal Estate app for iPhone. Sign in there with your Apple ID to add friends, see who’s online and invite them in one tap.</p></div>'; return; }
     if (AGE.minor) { el.innerHTML = '<p class="fr-empty">' + MINOR_MSG + '</p>'; return; }
     const keep = $('#frCode') ? $('#frCode').value : '';
     if (!SOCIAL.signedIn) {
@@ -1057,6 +1624,7 @@
     else if (a === 'unblock') { const r = ((SOCIAL.state && SOCIAL.state.blocked) || []).find(x => x.aid === aid); if (r && r.code) { CHAT.blockedCodes.delete(r.code); saveBlocks(); } SOCIAL.unblock({ aid }); toast((b.dataset.n || 'Player') + ' unblocked'); }
     else if (a === 'cancel') SOCIAL.cancel(aid);
     else if (a === 'join') joinRoom(b.dataset.room, 'You’ll join ' + b.dataset.n + '’s room.');
+    else if (a === 'watch') watchGame(b.dataset.room, b.dataset.g, b.dataset.n);
     else if (a === 'inv') { if (inMyLobby()) { SOCIAL.invite(aid, code); sentInv.add(aid + ':' + code); renderFriends(); } }
     else if (a === 'more') {
       const f = friendOf(aid); if (!f) return;
@@ -1099,12 +1667,30 @@
     SND.play('chat');
   }
   function socialBadge() {
-    const n = window.SOCIAL ? SOCIAL.pendingCount() : 0;
+    if (!$('#userBadge')) return;
+    const n = window.SOCIAL && SOCIAL.available ? SOCIAL.pendingCount() : 0;
     const t = n > 9 ? '9+' : String(n);
-    $('#userBadge').hidden = !n; $('#userBadge').textContent = t;
+    const nw = window.LOADOUT && LOADOUT.anyNew();
+    $('#userBadge').hidden = !n && !nw; $('#userBadge').textContent = n ? t : ''; $('#userBadge').classList.toggle('dot', !n);
     $('#frBadge').hidden = !n; $('#frBadge').textContent = t;
-    $('#bUser').setAttribute('aria-label', 'Profile and friends' + (n ? ', ' + n + ' friend request' + (n > 1 ? 's' : '') : ''));
+    if ($('#lkDot')) $('#lkDot').hidden = !nw;
+    $('#bUser').setAttribute('aria-label', 'Profile' + (nw ? ', new items' : '') + (n ? ', ' + n + ' friend request' + (n > 1 ? 's' : '') : ''));
   }
+  // Back up stats and the Locker to the account (signed in only), and bring them back on a new phone or after a
+  // reinstall. Stats from both sides are merged; for the Locker the newer copy wins.
+  let backupT = null;
+  async function backupSync() {
+    if (!window.SOCIAL || !SOCIAL.signedIn || !SOCIAL.load) return;
+    const st = await SOCIAL.load('stats'); if (st && st.v && window.STATS && STATS.merge) { const n = STATS.merge(st.v); if (n) toast(n + ' game' + (n === 1 ? '' : 's') + ' from your account added to your stats'); }
+    const lo = await SOCIAL.load('locker'), mine = +(ls.get('de-loadout-at') || 0);
+    if (lo && lo.v && lo.at > mine && window.LOADOUT && LOADOUT.restore(lo.v)) { ls.set('de-loadout-at', String(lo.at)); applyLoadout(); syncMe(); }
+    backupSoon(0);
+  }
+  function backupSoon(ms) {
+    clearTimeout(backupT);
+    backupT = setTimeout(() => { if (!window.SOCIAL || !SOCIAL.signedIn) return; if (window.STATS && STATS.dump) SOCIAL.save('stats', STATS.dump()); if (window.LOADOUT && LOADOUT.dump) SOCIAL.save('locker', LOADOUT.dump()); }, ms == null ? 5000 : ms);
+  }
+  if (window.STATS && STATS.on) STATS.on(() => backupSoon());
   function setupSocial() {
     if (!window.SOCIAL || !SOCIAL.available) return;
     SOCIAL.on('change', () => {
@@ -1120,24 +1706,50 @@
       // signing back in on a new device brings your player back
       myName = cleanName(me.name); myHue = me.hue | 0; myAv = me.av | 0;
       ls.set('de-name', myName); ls.set('de-hue', myHue); ls.set('de-av', myAv);
-      $('#iName').value = myName; $('#swatches').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', +x.dataset.h === myHue));
-      $('#mAv').src = avImg(myAv); $('#bUserAv').src = avImg(myAv); $('#bUser').style.borderColor = hsl(myHue); $('#mAv').style.borderColor = hsl(myHue);
-      $('#avName').textContent = AV.LIST[myAv].name + ' · ' + AV.LIST[myAv].blurb; $('#avPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.av === myAv));
+      $('#iName').value = myName; syncMe();
     });
-    SOCIAL.on('auth', a => { if (a.first) toast('Signed in. Share your friend code to add friends'); });
-    SOCIAL.on('invite', m => { if (!AGE.minor) showInvite(m); });
+    SOCIAL.on('auth', a => { if (a.first) toast('Signed in. Share your friend code to add friends'); backupSync(); });
+    SOCIAL.on('invite', m => { if (!AGE.minor && PREF.invites) showInvite(m); });
     SOCIAL.on('note', m => { toast(m.msg); if (m.kind === 'req') SND.play('chat'); });
     SOCIAL.on('err', msg => toast(msg, 'err'));
     if (!AGE.minor) SOCIAL.start({ name: myName, hue: myHue, av: myAv });
     socialBadge();
   }
 
-  // Offline game against bots (the Practice card, or "Play with bots now" from a Quick Play search).
-  function startPractice(n, lv) {
+  // ---------------- practice selector ----------------
+  // Four bots wait in `crew`; the first botN are seated, and those are the ones you play against.
+  const PRAC_SEATS = [[29, 15], [71, 15], [11, 56], [89, 56]];
+  let crew = [], seated = new Set();
+  const bots = () => Math.min(botN, GAMES[pickG].max - 1);   // Briscola seats four
+  function newCrew() {
+    const names = DE.shuffle(BOTS.slice()), hues = DE.shuffle(HUES.slice(0, 8).filter(h => h !== myHue));
+    return DE.shuffle(AV.LIST.map((_, i) => i).filter(i => i !== myAv)).slice(0, 4).map((av, i) => ({ n: names[i], hu: hues[i], av }));
+  }
+  function setPrac(on) {
+    const el = $('#prac'); if (el.hidden === !on) return;
+    if (on) { crew = newCrew(); seated = new Set(); }
+    el.hidden = !on; document.body.classList.toggle('prac-on', on);
+    if (on) { drawPrac(); el.scrollTop = 0; $('#pracGo').focus({ preventScroll: true }); } else if (mode === 'menu') $('#bBots').focus({ preventScroll: true });
+  }
+  const GHINT = ['Plays any card that fits.', 'Picks the sensible card.', 'Plays each choice out in its head and takes the best one.'];
+  function drawPrac() {
+    $('#prac').dataset.lv = botLv;
+    const botN = bots(), mx = GAMES[pickG].max; $('#pracN').textContent = botN + 1; $('#pracH').textContent = GAMES[pickG].name + ' vs bots';
+    $('#pracHint').textContent = pickG === 'deal' ? LV_HINT[botLv] : GHINT[botLv];
+    const at = ([x, y]) => `style="left:${x}%;top:${y}%"`;
+    $('#pracSeats').innerHTML = crew.slice(0, mx - 1).map((b, i) => i < botN
+      ? `<button type="button" class="pr-seat${seated.has(b.av) ? '' : ' in'}" data-seat="${i}" ${at(PRAC_SEATS[i])} aria-label="${esc(b.n)}, tap to remove"><i><img alt="" src="${avImg(b.av)}"></i><span>${esc(b.n)}</span></button>`
+      : `<button type="button" class="pr-seat open" data-seat="${i}" ${at(PRAC_SEATS[i])} aria-label="Add a bot"><i>+</i></button>`).join('')
+      + `<div class="pr-seat me" ${at([50, 86])}><i><img alt="" src="${avImg(myAv)}"></i><span>You</span></div>`;
+    seated = new Set(crew.slice(0, botN).map(b => b.av));
+    $('#botCount').innerHTML = [2, 3, 4, 5].filter(n => n <= mx).map(n => `<button type="button" data-n="${n - 1}" aria-pressed="${n - 1 === botN}" aria-label="${n} players">${n}</button>`).join('');
+    $('#botLv').innerHTML = DE.LV.map((n, i) => `<button type="button" data-lv="${i}" aria-pressed="${i === botLv}"><em aria-hidden="true">${[0, 1, 2].map(k => `<i${k <= i ? ' class="on"' : ''}></i>`).join('')}</em>${n}</button>`).join('');
+  }
+  // Offline game against bots (the practice selector, or "Play with bots now" from a Quick Play search).
+  function startPractice(n, lv, bots) {
     saveName(); mode = 'local'; code = 'PRACTICE';
-    S = DE.newGame(code, myPid); DE.addPlayer(S, myPid, myName, myHue, 0, myAv);
-    const names = DE.shuffle(BOTS.slice()); const hues = DE.shuffle(HUES.filter(h => h !== myHue));
-    for (let i = 0; i < n; i++) DE.addPlayer(S, 'bot' + i, names[i], hues[i], 1, null, lv);
+    S = DE.newGame(code, myPid); S.g = pickG; DE.addPlayer(S, myPid, myName, myHue, 0, myAv); dressMe(S.p[0]);
+    (bots || newCrew()).slice(0, n).forEach((b, i) => { if (DE.addPlayer(S, 'bot' + i, b.n, b.hu, 1, b.av, lv)) dressBot(S.p[S.p.length - 1]); });
     lastLogN = 0; prevHand = new Set(); DE.start(S); commit();
   }
 
@@ -1156,26 +1768,30 @@
   }
   async function qpJoin(q, m) {
     q.phase = 'join'; q.joinAt = Date.now(); q.host = m.host; code = m.code; lastLogN = 0; prevHand = new Set();
-    if (m.host) {
-      mode = 'host'; S = DE.newGame(code, myPid); S.qp = { ids: m.ids.slice(0, 5) }; DE.addPlayer(S, myPid, myName, myHue, 0, myAv);
+    if (m.game && window.DE_SRV && DE_SRV.games) {
+      // the server runs this game; the room is still joined for chat, emotes and the Locker looks
+      mode = 'client'; S = null; gameOpen(m.game.gid, m.game.tok); await joinNet(code); render();
+    } else if (m.host) {
+      mode = 'host'; S = DE.newGame(code, myPid); S.g = pickG; S.qp = { ids: m.ids.slice(0, 5) }; DE.addPlayer(S, myPid, myName, myHue, 0, myAv); dressMe(S.p[0]);
       await joinNet(code); setPres({ st: null }); commit();
     } else { mode = 'client'; S = null; await joinNet(code); render(); }
     SND.play('go');
   }
   async function qpRequeue(msg) {
+    gameClose();
     const old = qp; if (old && old.h) old.h.cancel(); qp = null;
     if (mode === 'host' || mode === 'client') await leaveNet();
     startQuickPlay(msg);
   }
   // Host of a matched room: once everyone arrives (or after a short grace), fill the empty seats with bots and deal.
-  function qpFillAndStart() {
+  function qpFillAndStart(again) {
     const humans = S.p.filter(P => !P.bot);
-    if (humans.length < 2) return qpRequeue('The other player didn\u2019t make it. Searching again\u2026');
+    if (humans.length < 2 && !again) return qpRequeue('The other player didn\u2019t make it. Searching again\u2026');
     const names = DE.shuffle(BOTS.filter(n => !S.p.some(P => P.n === n)));
     while (S.p.length < Math.max(QPC.tableSize, humans.length)) {
       const hu = HUES.find(h => !S.p.some(P => P.hu === h)); const id = 'bot' + rid(5);
       if (!DE.addPlayer(S, id, names.shift() || 'Bot', hu == null ? 0 : hu, 1)) break;
-      S.p[S.p.length - 1].lv = DE.botLevel({ bot: 1, lv: QPC.botLevel });
+      S.p[S.p.length - 1].lv = DE.botLevel({ bot: 1, lv: QPC.botLevel }); dressBot(S.p[S.p.length - 1]);
     }
     prevHand = new Set(); const e = DE.start(S); if (e) { toast(e, 'err'); return; }
     qp = null; commit();
@@ -1203,11 +1819,11 @@
       ring.classList.remove('search'); qpArcLoop();
       if (!note) note = players.length < QPC.tableSize ? 'Bots fill the empty seats. Anyone else who joins now resets the timer.' : 'Table full!';
     } else if (q.phase === 'join' || (S && S.qp)) {
-      msg = 'Starting game\u2026'; ring.classList.add('search'); arc.style.strokeDashoffset = '0';
+      msg = 'Starting game\u2026'; ring.classList.add('search'); arc.style.strokeDashoffset = '0'; qpSpinLoop();
       if (S && S.p.length) players = S.p.map(P => ({ pid: P.id, name: P.n, hue: P.hu, av: P.av, bot: P.bot }));   // else keep the matched players, so the list doesn't blank out
     } else {
       const s = Math.floor((Date.now() - q.t0) / 1000);
-      msg = 'Searching for players\u2026'; ring.classList.add('search'); arc.style.strokeDashoffset = '0';
+      msg = 'Searching for players\u2026'; ring.classList.add('search'); arc.style.strokeDashoffset = '0'; qpSpinLoop();
       if (!note) note = 'The game starts as soon as another player is found' + (s >= 10 ? ' \u00b7 ' + (s >= 60 ? Math.floor(s / 60) + 'm ' : '') + (s % 60) + 's' : '') + '.';
     }
     $('#qpNum').textContent = num; $('#qpMsg').textContent = msg; $('#qpNote').textContent = note;
@@ -1234,26 +1850,47 @@
     };
     step();
   }
+  // The searching wheel is turned here, one explicit angle per frame from the clock. A CSS keyframe spin on iPhone
+  // kept snapping back to its start angle on most frames (Alex's screen recording), which read as a stuttering wheel.
+  let qpSpinRaf = 0;
+  function qpSpinLoop() {
+    if (qpSpinRaf) return;
+    const el = $('#qpRing .qp-spin'), ring = $('#qpRing');
+    const period = matchMedia('(prefers-reduced-motion: reduce)').matches ? 2400 : 1100;
+    const step = now => {
+      if (!ring.classList.contains('search') || $('#qp').style.display === 'none') { qpSpinRaf = 0; el.style.transform = ''; return; }
+      el.style.transform = 'rotate(' + ((now % period) / period * 360).toFixed(1) + 'deg)';
+      qpSpinRaf = requestAnimationFrame(step);
+    };
+    qpSpinRaf = requestAnimationFrame(step);
+  }
   // the searching timer ticks once a second
   setInterval(() => { if (qp && qp.phase === 'search' && mode === 'qp') renderQp(); }, 1000);
 
   async function leave() {
+    COACH.stop();
     closeSheet(null); setMenu(false); setChat(false); chatReset(); $('#win').classList.remove('on');
     if (qp && qp.h) qp.h.cancel(); qp = null;
+    if (window.STATS && S && gid() === 'deal' && (S.ph === 'play' || S.ph === 'roll') && seat() >= 0) STATS.quit(S);
     // Leaving a running Quick Play game: a bot takes the seat. Tell the room first, then go.
     if (S && S.qp && (S.ph === 'play' || S.ph === 'roll') && (mode === 'host' || mode === 'client') && seat() >= 0) {
-      if (mode === 'host') { if (botTakeover(myPid)) commit(); } else setPres({ quit: code });
+      if (onServer()) gameSend({ t: 'quit' });
+      else if (mode === 'host') { if (botTakeover(myPid)) commit(); } else setPres({ quit: code });
       await new Promise(r => setTimeout(r, 600));
     }
+    gameClose();
     if (mode === 'host' || mode === 'client') await leaveNet();
-    mode = 'menu'; S = null; code = null;
+    mode = 'menu'; S = null; code = null; ls.set('de-last-room', '');
     try { history.replaceState(null, '', location.pathname); } catch (e) { try { location.hash = ''; } catch (e2) { } }
     $('#joinHint').style.display = 'none';
     render();
   }
   function showRules() {
+    const g = mode === 'menu' || !S ? pickG : gid(); if (g !== 'deal') return gameRules(g);
+    setTimeout(() => { const g = $('#bGuided'); if (g) g.onclick = async () => { closeSheet(null); if (mode !== 'menu') { const v = await pick({ title: 'Leave this game?', sub: 'You’ll start a guided practice game.', buttons: [{ label: 'Leave and start', cls: 'pri', value: 1 }] }); if (!v) return; await leave(); } setGame('deal'); startPractice(2, 0); COACH.start(); COACH.check(); }; }, 0);
     pick({
       title: 'How to play', closeLabel: 'Got it', html: `<div class="rules">
+      <p><button class="pri" id="bGuided" type="button">Play a guided game with tips</button></p>
       <p><b>Goal:</b> be the first to own <b>three complete property sets</b> of different colors.</p>
       <h3>Your turn</h3><ul><li>Draw 2 cards (5 if your hand is empty).</li><li>Play up to <b>3 cards</b>: bank money, lay down properties, or play actions.</li><li>End your turn with no more than 7 cards; discard the extra.</li><li>Moving a wild card between your colors is free.</li></ul>
       <h3>Money and paying</h3><ul><li>Money and action cards can be banked for their value. Properties can’t.</li><li>When you owe, pay from your bank and table properties, never from your hand. No change is given.</li><li>If you can’t cover it, you pay everything you have. The Rainbow Wild has no cash value.</li></ul>
@@ -1264,20 +1901,40 @@
     });
   }
 
+  function gameRules(g) {
+    const online = '<h3>Online</h3><p><b>Quick Play</b> matches you with other players of this game and fills empty seats with bots. Or host a game and send the code to friends. If someone drops, a bot plays for them until they return.</p>';
+    const R = {
+      lastcall: `<p><b>Goal:</b> be the first to play every card in your hand. The winner of a round scores the cards left in the others’ hands, and the first to <b>500 points</b> wins the game.</p>
+      <h3>Your turn</h3><ul><li>Everyone starts with 7 cards.</li><li>Play one card that matches the top card by <b>color, number or symbol</b>, or play a wild.</li><li>If you can’t, or don’t want to, draw one card. If it fits you may play it right away.</li></ul>
+      <h3>Action cards</h3><ul><li><b>Skip:</b> the next player loses their turn.</li><li><b>Reverse:</b> play changes direction. With two players, you go again.</li><li><b>Plus Two:</b> the next player draws 2 and loses their turn. Plus cards can’t be stacked.</li><li><b>Wild:</b> play it on anything and pick the color.</li><li><b>Wild +4:</b> pick the color; the next player draws 4 and loses their turn. It’s only allowed when you have no card of the color in play.</li></ul>
+      <h3>Challenge</h3><p>If someone plays a Wild +4 on you, you can challenge it. If they did have the color, they draw the 4 cards and you play as normal. If they didn’t, you draw 6 and lose your turn.</p>
+      <h3>Last call!</h3><p>When you play your second-to-last card, press <b>Last call!</b> If you forget, anyone can catch you before the next player moves, and you draw 2.</p>
+      <h3>First card</h3><p>An action card turned up at the start counts for the first player. With a Wild, the first player picks the color. A Wild +4 goes back in the pile.</p>
+      <h3>Scoring</h3><ul><li>Number cards: their number.</li><li>Skip, Reverse, Plus Two: 20 points each.</li><li>Wild and Wild +4: 50 points each.</li></ul>`,
+      briscola: `<p><b>Goal:</b> take tricks that hold valuable cards. The deck has 120 points, so <b>61 wins</b>. 60 each is a draw.</p>
+      <h3>Your turn</h3><ul><li>Everyone holds 3 cards. Play any one you like: you never have to follow suit.</li><li>The highest <b>trump</b> takes the trick. If nobody played trump, the highest card of the suit that was led takes it.</li><li>The winner draws first, then everyone else, and the winner leads the next trick.</li></ul>
+      <h3>Trump</h3><p>The card turned face up under the draw pile sets the trump suit (the <i>briscola</i>) for the whole game. It is the last card drawn.</p>
+      <h3>Card values</h3><ul><li>Ace 11, Three 10, King 4, Knight 3, Jack 2. The rest are worth nothing.</li><li>Cards also rank in that order, then 7, 6, 5, 4, 2.</li></ul>
+      <h3>Players</h3><ul><li>With 2 or 3, everyone plays alone. With 3, one 2 is left out so the deal is even.</li><li>With 4, you and the player across from you are a team and add your points together.</li></ul>`,
+    };
+    return pick({ title: 'How to play ' + GAMES[g].name, closeLabel: 'Got it', html: '<div class="rules">' + R[g] + online + '</div>' });
+  }
+
   window.__deDebug = () => ({ S, mode, seat: seat(), code, sheetKind, render });
   // ---------------- boot ----------------
   (async () => {
     $('#loadmsg').textContent = 'Loading fonts';
     try { await Promise.race([Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('700 16px "Nunito"'), document.fonts.load('800 16px "Nunito"')]), new Promise(r => setTimeout(r, 3500))]); } catch (e) { }
-    ART.reset();
+    ART.reset(); CARDBACKS.reprint(); FINISH.reprint();
     $('#loadmsg').textContent = 'Building the city';
     try { SCENE.init($('#stage')); }
     catch (e) {
       console.warn('3D unavailable', e);
-      window.SCENE = { layout() { }, focus() { }, setFocus() { }, setAuto() { }, burst() { }, coins() { }, react() { }, rollDie() { }, clearDice() { }, setMenu() { }, auto: false };
+      window.SCENE = { layout() { }, focus() { }, setFocus() { }, setAuto() { }, setTags() { }, burst() { }, coins() { }, react() { }, rollDie() { }, clearDice() { }, setMenu() { }, celebrate() { }, auto: false };
       document.body.style.background = 'radial-gradient(circle at 50% 40%,#1f7a52,#0b2230)';
     }
     $('#loading').remove();
+    applyMotion(); if (window.STATS) STATS.boot(id => !!(S && S.gid === id));
     setupMenu(); render(); updateNetNote(); initRoom(); setupSocial(); ageApply(false); ageCheck();
   })();
 })();

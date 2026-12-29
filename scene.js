@@ -5,10 +5,11 @@
   const T = window.THREE;
   const CW = 1.0, CH = 1.4, CT = 0.012;
   const V3 = (x, y, z) => new T.Vector3(x, y, z);
-  let R, scene, cam, clock, root, cardMeshes = [], felt, coin, ringPool = {}, bld = {}, labels = [], fx = [];
+  let R, scene, cam, clock, root, cardG, dustP = null, cardMeshes = [], felt, coin, ringPool = {}, bld = {}, labels = [], fx = [];
   let st = null, me = 0, N = 2; const avs = {}; const AVR = 10.75;
   const camS = { az: Math.PI / 2, pol: 0.95, rad: 16, tg: V3(0, 0, 0) };
   const camD = { az: Math.PI / 2, pol: 0.95, rad: 16, tg: V3(0, 0, 0) };
+  let tableObj = null, tableId = '', warmLight = null, paused = false, qpHold = false, qpHoldAt = 0;  // qpHold: the Quick Play screen covers the table
   const camV = { az: 0, pol: 0, rad: 0, tx: 0, ty: 0, tz: 0 }; // camera spring velocities
   let menu = false, auto = true, lastInput = -99, zoomUntil = 0, zoomSeat = -1, focusP = 0, lobby = true;
   // Focus changes are settled briefly before the camera commits, so a burst of events doesn't whip it from seat to seat.
@@ -21,96 +22,70 @@
 
   function texFromCanvas(cv) { const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.anisotropy = R.capabilities.getMaxAnisotropy(); return t; }
 
-  function feltTexture() {
-    const S = 1024, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d');
-    const gr = g.createRadialGradient(S / 2, S / 2, 40, S / 2, S / 2, S / 2); gr.addColorStop(0, '#1f7a52'); gr.addColorStop(.75, '#135c3c'); gr.addColorStop(1, '#0c4630');
-    g.fillStyle = gr; g.fillRect(0, 0, S, S);
-    const img = g.getImageData(0, 0, S, S); for (let i = 0; i < img.data.length; i += 4) { const n = (Math.random() - .5) * 14; img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n; } g.putImageData(img, 0, 0);
-    const c = S / 2; const keys = window.DE.CK;
-    for (let i = 0; i < 40; i++) { const a0 = i / 40 * Math.PI * 2, a1 = (i + 1) / 40 * Math.PI * 2 - .012; g.beginPath(); g.arc(c, c, S * .485, a0, a1); g.arc(c, c, S * .455, a1, a0, true); g.closePath(); g.fillStyle = COL[keys[i % 10]].hex; g.globalAlpha = .9; g.fill(); }
-    g.globalAlpha = 1; g.strokeStyle = '#f4c860'; g.lineWidth = 4;
-    [S * .45, S * .49].forEach(r => { g.beginPath(); g.arc(c, c, r, 0, 7); g.stroke(); });
-    g.lineWidth = 2; g.globalAlpha = .5; g.beginPath(); g.arc(c, c, S * .2, 0, 7); g.stroke(); g.globalAlpha = 1;
-    g.fillStyle = 'rgba(244,200,96,.85)'; g.font = '64px "Lilita One", "Arial Black", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const txt = 'DEAL ESTATE • DEAL ESTATE • '; const r = S * .25;
-    for (let i = 0; i < txt.length; i++) { const a = i / txt.length * Math.PI * 2; g.save(); g.translate(c + Math.cos(a) * r, c + Math.sin(a) * r); g.rotate(a + Math.PI / 2); g.font = '40px "Lilita One", "Arial Black", sans-serif'; g.fillText(txt[i], 0, 0); g.restore(); }
-    return texFromCanvas(cv);
+  let hemi = null, keyL = null, sky = null, skyId = '';
+  /** Swap the table design. Unknown ids fall back to Classic Felt. */
+  function setTable(id) {
+    if (!scene || !window.TABLES) return;
+    const want = TABLES.byId(id || 'default').id; if (want === tableId) return;
+    let t; try { t = TABLES.build(want, R.capabilities.getMaxAnisotropy()); } catch (e) { console.warn('table', e); if (want !== 'table.default') return setTable('default'); return; }
+    if (tableObj) { scene.remove(tableObj.group); KIT.dispose(tableObj.group); }
+    tableObj = t; tableId = want; scene.add(t.group); mirrors();
+    if (warmLight) warmLight.color.set(t.light);
   }
-  function windowTexture() {
-    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 128; const g = cv.getContext('2d');
-    g.fillStyle = '#0d1426'; g.fillRect(0, 0, 64, 128);
-    for (let y = 4; y < 128; y += 10) for (let x = 4; x < 64; x += 10) { const on = Math.random() < .42; g.fillStyle = on ? ['#ffd98a', '#ffe9b8', '#9fd3ff'][Math.random() * 3 | 0] : '#18223a'; g.fillRect(x, y, 6, 6); }
-    const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace; t.wrapS = t.wrapT = T.RepeatWrapping; t.magFilter = T.NearestFilter; return t;
+  // the glossy table top reflects first, then wet or polished ground (gfx.js); cards lie flat, so mirrors skip them
+  function mirrors() { GFX.setMirrors(R, [tableObj && tableObj.mirror, sky && sky.mirror].filter(Boolean)); }
+  const noMirror = () => [cardG, ...labels, ...Object.values(tags).map(t => t.sp), ...fx, dustP].filter(Boolean);
+  /** Swap the world around the table (skylines.js): sky, ground, props, weather and light. */
+  function setSkyline(id) {
+    if (!scene) return; const want = SKYLINES.has(id) ? id : 'default'; if (want === skyId) return;
+    let n; try { n = SKYLINES.build(want, small); } catch (e) { console.warn('skyline', e); if (want !== 'default') return setSkyline('default'); return; }
+    if (sky) { scene.remove(sky.group); KIT.dispose(sky.group); }
+    sky = n; skyId = want; scene.add(n.group); scene.fog = n.fog; scene.background.set(n.fog.color);
+    GFX.air(n.air); mirrors(); hemi.color.set(n.hemi[0]); hemi.groundColor.set(n.hemi[1]); hemi.intensity = n.hemi[2]; keyL.color.set(n.key[0]); keyL.intensity = n.key[1];
   }
-
+  let small = false;
   function init(el) {
     const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+    small = mobile;
     R = new T.WebGLRenderer({ antialias: !mobile || devicePixelRatio < 2, powerPreference: mobile ? 'default' : 'high-performance' });
-    R.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.5 : 2));
+    R.setPixelRatio(GFX.dpr());
     R.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); if (window.onDEContextLost) window.onDEContextLost(); });
     R.shadowMap.enabled = true; R.shadowMap.type = T.PCFSoftShadowMap;
     R.toneMapping = T.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
     el.appendChild(R.domElement);
     scene = new T.Scene();
-    scene.background = new T.Color('#0b2230'); scene.fog = new T.Fog('#0b2230', 40, 120);
+    scene.background = new T.Color('#0b2230');
     cam = new T.PerspectiveCamera(42, 1, 0.1, 400);
     clock = new T.Clock();
-    root = new T.Group(); scene.add(root);
+    root = new T.Group(); scene.add(root); cardG = new T.Group(); root.add(cardG);
 
-    scene.add(new T.HemisphereLight('#bcd2ff', '#20140c', 0.55));
+    hemi = new T.HemisphereLight('#bcd2ff', '#20140c', 0.55); scene.add(hemi);
     const key = new T.DirectionalLight('#fff1d6', 1.6); key.position.set(6, 18, 8); key.castShadow = true;
-    key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048); Object.assign(key.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 1, far: 50 }); key.shadow.bias = -0.0004;
-    scene.add(key);
+    key.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048); Object.assign(key.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 1, far: 50 }); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.03;
+    scene.add(key); keyL = key;
     const warm = new T.PointLight('#ffb35c', 30, 30, 2); warm.position.set(0, 7, 0); scene.add(warm);
 
-    // ground plaza
-    const ground = new T.Mesh(new T.CircleGeometry(140, 64), new T.MeshStandardMaterial({ color: '#141b2e', roughness: .95 }));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -3.2; ground.receiveShadow = true; scene.add(ground);
-    // table
-    const wood = new T.MeshStandardMaterial({ color: '#5a2e17', roughness: .45, metalness: .1 });
-    const top = new T.Mesh(new T.CylinderGeometry(9.6, 9.3, 0.6, 96), wood); top.position.y = -0.31; top.receiveShadow = true; top.castShadow = true; scene.add(top);
-    const ped = new T.Mesh(new T.CylinderGeometry(1.4, 2.6, 2.6, 48), wood); ped.position.y = -1.9; scene.add(ped);
-    const rim = new T.Mesh(new T.TorusGeometry(9.45, 0.12, 12, 128), new T.MeshStandardMaterial({ color: '#d9a640', metalness: .85, roughness: .3 }));
-    rim.rotation.x = Math.PI / 2; rim.position.y = 0.0; scene.add(rim);
-    felt = new T.Mesh(new T.CircleGeometry(9.2, 96), new T.MeshStandardMaterial({ map: feltTexture(), roughness: .92 }));
-    felt.rotation.x = -Math.PI / 2; felt.position.y = 0.001; felt.receiveShadow = true; scene.add(felt);
-
-    // city skyline
-    const wt = windowTexture();
-    const bmat = new T.MeshStandardMaterial({ color: '#2a3550', emissive: '#ffffff', emissiveMap: wt, emissiveIntensity: .9, roughness: .8 });
-    const bg = new T.BoxGeometry(1, 1, 1);
-    const n = mobile ? 140 : 240; const inst = new T.InstancedMesh(bg, bmat, n); const m4 = new T.Matrix4(); const q = new T.Quaternion();
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, r = 34 + Math.random() * 50;
-      const w = 2 + Math.random() * 4, h = 4 + Math.pow(Math.random(), 2) * 34, dd = 2 + Math.random() * 4;
-      q.setFromAxisAngle(V3(0, 1, 0), -a);
-      m4.compose(V3(Math.cos(a) * r, -3.2 + h / 2, Math.sin(a) * r), q, V3(w, h, dd)); inst.setMatrixAt(i, m4);
-    }
-    scene.add(inst);
-    // stars
-    const sg = new T.BufferGeometry(); const sp = [];
-    for (let i = 0; i < 900; i++) { const a = Math.random() * 6.283, b = Math.random() * 1.2 + .15, r = 160; sp.push(Math.cos(a) * Math.cos(b) * r, Math.sin(b) * r, Math.sin(a) * Math.cos(b) * r); }
-    sg.setAttribute('position', new T.Float32BufferAttribute(sp, 3));
-    scene.add(new T.Points(sg, new T.PointsMaterial({ color: '#dfe8ff', size: .7, sizeAttenuation: true, fog: false })));
+    // table: built from the host's table design (cosmetics.js); Classic Felt when none is set
+    warmLight = warm; setTable('default'); setSkyline('default');
 
     // cards
-    const geo = new T.BoxGeometry(CW, CH, CT);
-    const edge = new T.MeshStandardMaterial({ color: '#efe8d8', roughness: .6 });
-    const backMat = new T.MeshStandardMaterial({ map: texFromCanvas(window.ART.backCanvas()), roughness: .5 });
-    const faceMats = {};
+    const geo = new T.BoxGeometry(CW, CH, CT); geo.clearGroups(); geo.addGroup(0, 24, 0); geo.addGroup(24, 6, 4); geo.addGroup(30, 6, 5);   // the four edges in one draw, not four
+    edgeMat = new T.MeshStandardMaterial({ color: '#efe8d8', roughness: .6 });
     D.forEach(d => {
       const k = window.ART.keyOf(d.id);
       if (!faceMats[k]) faceMats[k] = new T.MeshStandardMaterial({ map: texFromCanvas(window.ART.faceCanvas(d.id, 1)), roughness: .45 });
-      const m = new T.Mesh(geo, [edge, edge, edge, edge, faceMats[k], backMat]);
+      const m = new T.Mesh(geo, null);
       m.castShadow = true; m.receiveShadow = true;
       m.position.set(-1.1, 0.1 + d.id * CT, 0); m.quaternion.copy(qFor(0, false));
-      m.userData = { key: '', tw: null, hide: false };
-      cardMeshes.push(m); root.add(m);
+      m.userData = { key: '', tw: null, hide: false, skin: '' };
+      cardMeshes.push(m); cardG.add(m); skin(d.id, 'default', 'default');
     });
 
     // turn coin
     coin = new T.Mesh(new T.CylinderGeometry(.45, .45, .1, 40), new T.MeshStandardMaterial({ color: '#f4c860', metalness: .45, roughness: .3, emissive: '#b07a12', emissiveIntensity: .55 }));
     coin.castShadow = true; coin.position.set(0, 1.5, 6); scene.add(coin);
+    // dust hanging in the lamp light over the table
+    dustP = GFX.points(scene, { n: mobile ? 36 : 70, seed: 5, place: r => { const a = r() * 6.283, d = Math.sqrt(r()) * 8.5; return [Math.cos(a) * d, Math.sin(a) * d]; }, y0: .5, h: 6.5, v: .12, sway: .7, size: .055, tex: GFX.puffTex(), cols: ['#ffe6b8', '#ffffff'], op: .55, add: 1, twinkle: .8, near: [5, 9] });
 
     // input
     // Each finger keeps its own last position, so lifting one finger of a pinch never makes the view jump,
@@ -148,8 +123,15 @@
     cvs.addEventListener('wheel', e => { e.preventDefault(); takeOver(); const k = e.deltaMode === 1 ? 16 : 1; camD.rad = clamp(camD.rad * Math.exp(clamp(e.deltaY * k, -80, 80) * 0.003), 7, radMax()); }, { passive: false });
 
     const ro = new ResizeObserver(resize); ro.observe(el); resize();
-    function resize() { const w = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight; vw = w; vh = h; hudIn.next = 0; R.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+    function resize() { const w = el.clientWidth || innerWidth, h = el.clientHeight || innerHeight; vw = w; vh = h; hudIn.next = 0; GFX.resize(R, w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); }
     R.setAnimationLoop(frame);
+  }
+  // a card wears its holder's back and finish (cards.js); the deck wears the host's back
+  const faceMats = {}; let edgeMat = null;
+  // (the card DE.ALT is a different one in games shared with version 1.0 of the app)
+  function skin(id, back, finish) {
+    const m = cardMeshes[id], want = back + '|' + finish + (id === DE.ALT ? D[id].t : ''); if (m.userData.skin === want) return; m.userData.skin = want;
+    const k = window.ART.keyOf(id); m.material = [edgeMat, edgeMat, edgeMat, edgeMat, FINISH.mat(faceMats[k], k, finish), CARDBACKS.mat(back)];
   }
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -196,6 +178,8 @@
     const n = ns - per, idx = j - per, sp = n > 1 ? Math.min(1.2, 4.6 / (n - 1)) : 1.2;
     return { lx: -((n - 1) * sp) / 2 + idx * sp, r0: Rs - 1.4, y: 0.03 + idx * 0.004 };
   }
+  // where Briscola's draw pile goes: the free gap to the left between two seats
+  function deckSpot() { const a = N === 3 ? Math.PI * 5 / 6 : N === 4 ? Math.PI * 3 / 4 : Math.PI, r = N === 2 ? 2.9 : N === 3 ? 3 : 3.5; return { x: Math.cos(a) * r, z: Math.sin(a) * r }; }
   function seatCenter(i) { return local(i, 0.4, seatR() + 0.6); }
   function jit(id, s) { const x = Math.sin(id * 12.9898) * 43758.5453; return ((x - Math.floor(x)) - .5) * s; }
 
@@ -203,14 +187,25 @@
     st = S; lobby = !S || S.ph === 'lobby';
     if (!S || !S.p.length) { N = 2; me = 0; }
     else { N = S.p.length; me = myIdx >= 0 ? myIdx : 0; }
-    const tgt = new Array(106);
+    const tgt = new Array(D.length);
     const deckBase = V3(-1.1, 0, 0), discBase = V3(1.1, 0, 0);
     const cy = qFor(0, false);
-    const deck = S && S.ph !== 'lobby' ? S.deck : D.map(d => d.id);
+    const gid = (S && S.g) || (S ? 'deal' : window.DE_GAME || 'deal'), deck = S && S.ph !== 'lobby' ? S.deck : window.DE.deckOf(gid);
+    const trick = gid === 'briscola' && S && S.x && S.ph !== 'lobby' ? S.x.trick : null;
+    if (trick) { const s = deckSpot(); deckBase.set(s.x, 0, s.z); }   // the middle of the table is for the trick
+    // the other games are played in the middle of the table, so the cards there are larger
+    const BIG = 1.5, lc = gid === 'lastcall' && S && S.ph !== 'lobby'; if (lc) { deckBase.x = -1.4; discBase.x = 1.4; }
     const disc = S && S.ph !== 'lobby' ? S.disc : [];
-    deck.forEach((id, k) => { tgt[id] = { p: deckBase.clone().setY(0.01 + k * CT * 0.55), q: cy, hide: false, z: 'deck' + k }; });
-    disc.forEach((id, k) => { tgt[id] = { p: discBase.clone().add(V3(jit(id, .12), 0.01 + k * CT, jit(id + 7, .12))), q: qFor(jit(id, .4), true), hide: false, z: 'disc' + k }; });
+    deck.forEach((id, k) => { tgt[id] = { p: deckBase.clone().setY(0.01 + k * CT * 0.55), q: cy, hide: false, z: 'deck' + k, s: lc ? BIG : 1 }; });
+    disc.forEach((id, k) => { tgt[id] = { p: discBase.clone().add(V3(jit(id, .12), 0.01 + k * CT, jit(id + 7, .12))), q: qFor(jit(id, .4), true), hide: false, z: 'disc' + k, s: lc ? BIG : 1 }; });
+    if (trick) {
+      // Briscola: the trump card lies face up, sticking out from under the pile
+      if (deck.length) tgt[deck[0]] = { p: deckBase.clone().add(V3(.72, 0.006, 0)), q: qFor(Math.PI / 2, true), hide: false, z: 'trump' };
+      trick.forEach((t, k) => { tgt[t.c] = { p: local(t.p, N === 2 ? .5 : 0, N === 2 ? 1.1 : 1.75).setY(0.012 + k * CT * 1.8), q: qFor(seatYaw(t.p) + jit(t.c, .16), true), hide: false, z: 'trick' + k, s: BIG }; });
+    }
+    const wear = [], hostBack = S && S.p[0] ? S.p[0].cb || 'default' : LOADOUT.get('cardback');
     if (S && S.ph !== 'lobby') S.p.forEach((P, i) => {
+      P.h.concat(P.b, trick ? trick.filter(t => t.p === i).map(t => t.c) : []).forEach(id => { wear[id] = P; }); P.s.forEach(s => s.k.concat(s.h, s.t).forEach(id => { if (id != null) wear[id] = P; }));
       const yaw = seatYaw(i), Rs = seatR();
       // hand
       const nh = P.h.length;
@@ -222,7 +217,10 @@
       });
       // bank
       P.b.forEach((id, k) => {
-        const p = local(i, -2.9 + Math.min(k, 14) * 0.07, Rs + 0.6 + Math.min(k, 14) * 0.03).setY(0.01 + k * CT);
+        // Briscola: the cards a player has won, in a face-down pile
+        if (trick) { tgt[id] = { p: local(i, -2.9, Rs + 0.9).setY(0.01 + k * CT * .6), q: qFor(yaw + jit(id, .16), false), hide: false, z: 'w' + i + '-' + k }; return; }
+        // fanned toward the player, never sideways, so a fat bank stays clear of the properties beside it
+        const p = local(i, -2.9, Rs + 0.45 + Math.min(k, 14) * 0.05).setY(0.01 + k * CT);
         tgt[id] = { p, q: qFor(yaw + jit(id, .1), true), hide: false, z: 'b' + i + '-' + k };
       });
       // sets
@@ -239,34 +237,22 @@
     // apply
     const now = clock ? clock.elapsedTime : 0; let n = 0;
     cardMeshes.forEach((m, id) => {
+      const P = wear[id]; skin(id, P ? P.cb || 'default' : hostBack, P ? P.fn || 'default' : 'default');
       const t = tgt[id] || { p: deckBase.clone(), q: cy, hide: true, z: 'x' };
-      const key = t.z + '|' + t.p.x.toFixed(2) + t.p.z.toFixed(2) + t.p.y.toFixed(3);
+      const key = t.z + '|' + (t.s || 1) + '|' + t.p.x.toFixed(2) + t.p.z.toFixed(2) + t.p.y.toFixed(3);
       if (key === m.userData.key) return;
       const first = !m.userData.key;
       m.userData.key = key; m.userData.hide = t.hide;
       const dist = m.position.distanceTo(t.p);
-      if (first || reduce || dist < 0.02) { m.position.copy(t.p); m.quaternion.copy(t.q); m.userData.tw = null; m.visible = !t.hide; return; }
+      if (first || reduce || dist < 0.02) { m.position.copy(t.p); m.quaternion.copy(t.q); m.scale.setScalar(t.s || 1); m.userData.tw = null; m.visible = !t.hide; return; }
       m.visible = true;
       const delay = Math.min(n++ * 0.045, 0.9);
-      m.userData.tw = { p0: m.position.clone(), q0: m.quaternion.clone(), p1: t.p, q1: t.q, t0: now + delay, d: 0.5 + Math.min(dist, 12) * 0.035, arc: 0.4 + Math.min(dist, 12) * 0.12 };
+      m.userData.tw = { s0: m.scale.x, s1: t.s || 1, p0: m.position.clone(), q0: m.quaternion.clone(), p1: t.p, q1: t.q, t0: now + delay, d: 0.5 + Math.min(dist, 12) * 0.035, arc: 0.4 + Math.min(dist, 12) * 0.12 };
     });
     syncDecor(S);
   }
 
-  function houseModel(hotel) {
-    const g = new T.Group();
-    if (!hotel) {
-      const body = new T.Mesh(new T.BoxGeometry(.34, .26, .34), new T.MeshStandardMaterial({ color: '#2fae5b', roughness: .5 }));
-      body.position.y = .13; const roof = new T.Mesh(new T.ConeGeometry(.3, .22, 4), new T.MeshStandardMaterial({ color: '#1f7a3e' }));
-      roof.position.y = .37; roof.rotation.y = Math.PI / 4; g.add(body, roof);
-    } else {
-      const body = new T.Mesh(new T.BoxGeometry(.42, .7, .32), new T.MeshStandardMaterial({ color: '#d63a3a', roughness: .45, emissive: '#3a0000' }));
-      body.position.y = .35; const cap = new T.Mesh(new T.BoxGeometry(.48, .06, .38), new T.MeshStandardMaterial({ color: '#f4c860', metalness: .8, roughness: .3 }));
-      cap.position.y = .73; g.add(body, cap);
-    }
-    g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-    return g;
-  }
+  const plateCache = new Map(); // name badges are redrawn only when the name, color, style or turn changes
   function syncDecor(S) {
     const want = {};
     if (S && S.ph !== 'lobby') S.p.forEach((P, i) => {
@@ -278,12 +264,15 @@
           want[k] = { make: () => { const m = new T.Mesh(new T.PlaneGeometry(1.25, 2.2), new T.MeshBasicMaterial({ color: COL[s.c].hex, transparent: true, opacity: .55, blending: T.AdditiveBlending, depthWrite: false })); m.rotation.x = -Math.PI / 2; return m; },
             p: local(i, lx, sl.r0 - (s.k.length - 1) * FAN / 2).setY(0.004 + sl.y), yaw: seatYaw(i), ring: 1 };
         }
-        const topY = 0.03 + sl.y + (s.k.length + 2) * CT * 1.5;
-        if (s.h != null) want['h' + s.h] = { make: () => houseModel(false), p: local(i, lx - 0.22, sl.r0 - (s.k.length - 1) * FAN - 0.25).setY(topY), yaw: seatYaw(i) };
-        if (s.t != null) want['t' + s.t] = { make: () => houseModel(true), p: local(i, lx + 0.2, sl.r0 - (s.k.length - 1) * FAN - 0.25).setY(topY), yaw: seatYaw(i) };
+        const bs = P.bl || '', topY = 0.03 + sl.y + (s.k.length + 2) * CT * 1.5;
+        if (s.h != null) want['h' + s.h + bs] = { make: () => BUILDINGS.make(P.bl, false), p: local(i, lx - 0.22, sl.r0 - (s.k.length - 1) * FAN - 0.25).setY(topY), yaw: seatYaw(i) };
+        if (s.t != null) want['t' + s.t + bs] = { make: () => BUILDINGS.make(P.bl, true), p: local(i, lx + 0.2, sl.r0 - (s.k.length - 1) * FAN - 0.25).setY(topY), yaw: seatYaw(i) };
       });
     });
-    Object.keys(bld).forEach(k => { if (!want[k]) { root.remove(bld[k].o); delete bld[k]; } });
+    // Last Call: a ring in the colour in play around the discard pile
+    if (S && S.g === 'lastcall' && S.x && S.ph !== 'lobby' && S.x.col >= 0) want['col' + S.x.col] = { p: V3(1.4, 0.008, 0), yaw: 0, make: () => { const m = new T.Mesh(new T.RingGeometry(1.4, 1.64, 64), new T.MeshBasicMaterial({ color: window.DE.LCOL[S.x.col].hex, transparent: true, opacity: .95 })); m.geometry.rotateX(-Math.PI / 2); return m; } };
+    // free a removed house, hotel or set glow, so a long game doesn't keep adding graphics memory
+    Object.keys(bld).forEach(k => { if (!want[k]) { root.remove(bld[k].o); KIT.dispose(bld[k].o); delete bld[k]; } });
     Object.keys(want).forEach(k => {
       const w = want[k];
       if (!bld[k]) { const o = w.make(); o.scale.setScalar(0.01); root.add(o); bld[k] = { o, born: clock.elapsedTime, ring: w.ring }; }
@@ -298,6 +287,7 @@
         const a = window.AV.make(P.av | 0); a.root.scale.setScalar(0.01); scene.add(a.root);
         avs[i] = { key, a, s: 0.01 };
       }
+      if (window.LOADOUT) avs[i].a.wear(LOADOUT.fitOf(P.ac));
       const ang = seatAngle(i); const r = avs[i].a.root;
       r.position.copy(local(i, 0, AVR)).setY(-2.05); r.rotation.y = Math.atan2(-Math.cos(ang), -Math.sin(ang));
     });
@@ -305,17 +295,49 @@
     // labels
     labels.forEach(l => { scene.remove(l); l.material.map.dispose(); l.material.dispose(); }); labels = [];
     if (S && S.p.length) S.p.forEach((P, i) => {
-      const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128; const g = cv.getContext('2d');
-      const active = S.turn === i && S.ph === 'play';
-      g.fillStyle = active ? '#f4c860' : 'rgba(10,20,48,.82)'; g.beginPath(); g.roundRect(8, 24, 496, 80, 40); g.fill();
-      g.fillStyle = 'hsl(' + P.hu + ' 75% 55%)'; g.beginPath(); g.arc(56, 64, 22, 0, 7); g.fill();
-      g.fillStyle = active ? '#1b1b1b' : '#fff'; g.font = '44px "Lilita One", "Arial Black", sans-serif'; g.textBaseline = 'middle';
-      g.fillText(P.n + (i === S.win ? '  ★' : ''), 92, 66);
+      const active = S.turn === i && S.ph === 'play', col = COLORS.css(P.hu);
+      const lk = [P.np, P.n, col, active, i === S.win].join('|');
+      let cv = plateCache.get(lk);
+      if (!cv) { cv = window.PLATES ? PLATES.canvas(P.np, { text: P.n, col, active, win: i === S.win }) : document.createElement('canvas'); if (plateCache.size > 40) plateCache.clear(); if (!document.fonts || document.fonts.check('40px "Lilita One"')) plateCache.set(lk, cv); }
       const t = new T.CanvasTexture(cv); t.colorSpace = T.SRGBColorSpace;
       const sp = new T.Sprite(new T.SpriteMaterial({ map: t, depthWrite: false, transparent: true }));
-      sp.scale.set(2.6, 0.65, 1); sp.position.copy(local(i, 0, AVR)).setY(3.05); scene.add(sp); labels.push(sp);
+      sp.userData.active = active; sp.scale.set(2.6, 0.65, 1); sp.position.copy(local(i, 0, AVR)).setY(3.05); scene.add(sp); labels.push(sp);
     });
+    syncTags(S);
   }
+
+  // Board tags: a face and name floating at the inner edge of each player's properties, so it is clear whose board is
+  // whose while looking around the table (the name badge is over the avatar's head, often out of view).
+  const tags = {}, faces = {}; let tagsOn = true;
+  function drawTag(P, col) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'), font = '76px "Lilita One"'; c.height = 160;
+    g.font = font; c.width = Math.ceil(clamp(g.measureText(P.n).width, 90, 560) + 214);
+    g.beginPath(); g.roundRect(8, 8, c.width - 16, 144, 72); g.fillStyle = 'rgba(6,20,28,.94)'; g.fill(); g.lineWidth = 12; g.strokeStyle = col; g.stroke();
+    g.beginPath(); g.arc(82, 80, 56, 0, 7); g.fillStyle = '#1c3a48'; g.fill();
+    g.font = font; g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(P.n, 158, 84, 560);
+    const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace;
+    const im = faces[P.av | 0] || (faces[P.av | 0] = Object.assign(new Image(), { src: window.AV ? AV.thumb(P.av | 0) : '' }));
+    const face = () => { if (!im.naturalWidth) return; g.save(); g.beginPath(); g.arc(82, 80, 56, 0, 7); g.clip(); g.drawImage(im, 24, 22, 116, 116); g.restore(); t.needsUpdate = true; quiet = false; };
+    if (im.complete) face(); else im.addEventListener('load', face, { once: true });
+    const sp = new T.Sprite(new T.SpriteMaterial({ map: t, depthWrite: false, transparent: true })); sp.scale.set(0.7 * c.width / 160, 0.7, 1);
+    return sp;
+  }
+  function syncTags(S) {
+    const keep = {};
+    if (tagsOn && S && (S.ph === 'play' || S.ph === 'over')) S.p.forEach((P, i) => {
+      const other = S.g && S.g !== 'deal', nm = S.g === 'lastcall' ? P.n + ' · ' + P.h.length : P.n;   // Last Call: how many cards they hold
+      const col = COLORS.css(P.hu), key = [nm, P.av | 0, col].join('|'); keep[i] = 1;
+      if (!tags[i] || tags[i].key !== key) { dropTag(i); tags[i] = { key, sp: drawTag({ n: nm, av: P.av }, col) }; scene.add(tags[i].sp); }
+      // just inside the innermost card, so a tag never sits on the properties it names
+      const inner = P.s.reduce((r, s, j) => Math.min(r, setSlot(j, P.s.length).r0 - (s.k.length + (s.h != null) + (s.t != null) - 1) * FAN - CH / 2), seatR() + 0.1);
+      tags[i].sp.position.copy(local(i, 0.3, Math.max(2.4, inner - 1.05))).setY(0.42);
+      // on a phone the seats at the sides are off screen, so their tags move in beside the cards
+      const tp = tags[i].sp.position; if (other && cam.aspect < 1 && Math.abs(tp.x) > 2.7) { tp.x = Math.sign(tp.x) * (tp.z > .5 ? 2.2 : 2.6); tp.z = tp.z > .5 ? Math.max(tp.z, 2.2) : Math.min(tp.z, -2.2); }
+    });
+    Object.keys(tags).forEach(i => { if (!keep[i]) dropTag(i); });
+  }
+  function dropTag(i) { const t = tags[i]; if (!t) return; scene.remove(t.sp); t.sp.material.map.dispose(); t.sp.material.dispose(); delete tags[i]; }
+  function setTags(v) { tagsOn = !!v; if (scene) syncTags(st); quiet = false; }
 
   function wantFocus(pi) { if (pi !== focusWant) { focusWant = pi; focusWantAt = clock ? clock.elapsedTime : 0; } }
   function focus(pi, kind) {
@@ -330,21 +352,33 @@
   function setFocus(pi) { if (pi != null && pi >= 0) wantFocus(pi); }
   function setAuto(v) { auto = v; lastInput = -99; }
 
+  let confGeo = null; const confMat = new Map();
   function burst(pi, color, count) {
     const c = pi >= 0 ? seatCenter(pi).setY(0.6) : V3(0, 1, 0);
     const cols = color ? [color, '#f4c860', '#ffffff'] : ['#e2549a', '#f4cd25', '#63c6ef', '#26985a', '#dc3434', '#f08a24'];
-    const geo = new T.PlaneGeometry(.12, .2);
+    // confetti shares one shape and one material per colour, kept for the next burst
+    const geo = confGeo || (confGeo = new T.PlaneGeometry(.12, .2));
+    const matOf = c => confMat.get(c) || (confMat.set(c, new T.MeshBasicMaterial({ color: c, side: T.DoubleSide })), confMat.get(c));
     for (let i = 0; i < (count || 70); i++) {
-      const m = new T.Mesh(geo, new T.MeshBasicMaterial({ color: cols[i % cols.length], side: T.DoubleSide }));
+      const m = new T.Mesh(geo, matOf(cols[i % cols.length]));
       m.position.copy(c); const a = Math.random() * 6.283, s = 2 + Math.random() * 4;
       m.userData = { v: V3(Math.cos(a) * s * .5, 4 + Math.random() * 5, Math.sin(a) * s * .5), r: V3(Math.random() * 8, Math.random() * 8, 0), life: 2.2 + Math.random() };
       scene.add(m); fx.push(m);
     }
   }
+  // what bursts out when a seat completes a set (big = wins the game): the seat's own celebration, or the classic confetti
+  const cels = [];
+  function celebrate(pi, color, big) {
+    const P = st && st.p && st.p[pi], c = seatCenter(pi); let k = null;
+    if (!reduce && P) { try { k = CELEBRATE.play(P.cl, scene, [c.x, 0.05, c.z], color || COLORS.css(P.hu), !!big); } catch (e) { console.warn('celebration', e); } }
+    if (k) cels.push(k); else burst(pi, color, big ? 120 : 0);
+  }
+  let coinGeo = null, coinMat = null;
   function coins(from, to, n) {
     if (reduce) return;
     const a = seatCenter(from).setY(.3), b = seatCenter(to).setY(.3);
-    const geo = new T.CylinderGeometry(.16, .16, .04, 20), mat = new T.MeshStandardMaterial({ color: '#f4c860', metalness: .45, roughness: .3, emissive: '#b07a12', emissiveIntensity: .55 });
+    // one shared shape and material for every flying coin, so money changing hands never adds graphics memory
+    const geo = coinGeo || (coinGeo = new T.CylinderGeometry(.16, .16, .04, 20)), mat = coinMat || (coinMat = new T.MeshStandardMaterial({ color: '#f4c860', metalness: .45, roughness: .3, emissive: '#b07a12', emissiveIntensity: .55 }));
     for (let i = 0; i < Math.min(n || 5, 12); i++) {
       const m = new T.Mesh(geo, mat); m.position.copy(a);
       m.userData = { a, b, t0: clock.elapsedTime + i * 0.08, d: 0.9, coin: 1, life: 99 };
@@ -352,8 +386,17 @@
     }
   }
 
-  let frameErr = 0, qpHold = false, qpHoldAt = 0;   // qpHold: the Quick Play screen covers the table
-  function frame(time) { try { frameInner(time); } catch (e) { if (frameErr++ < 3) console.error('frame', e); } }
+  let frameErr = 0;
+  // When nothing is moving (no card, coin, confetti or die in flight, camera settled, nobody touching the screen)
+  // the table is drawn at about 30 frames a second instead of every screen refresh: the avatars and the spinning
+  // coin still move smoothly, and phones stay cooler and last longer. Anything that moves brings it back at once.
+  let quiet = false, lastDraw = 0;
+  function frame(time) {
+    const now = typeof time === 'number' ? time : performance.now();
+    if (quiet && now - lastDraw < 31) return;
+    lastDraw = now;
+    try { frameInner(time); } catch (e) { if (frameErr++ < 3) console.error('frame', e); }
+  }
   function frameInner(time) {
     // Step time by the display's frame timestamps rather than when this code happens to run: steadier on 120 Hz screens.
     const now = typeof time === 'number' ? time : performance.now();
@@ -361,14 +404,16 @@
     clock.elapsedTime += dt; const t = clock.elapsedTime;
     // While the Quick Play card is up, stop drawing the table (after a moment for cards to settle) so the GPU is free
     // for the spinner: on iPhone the full-screen 3D render was what made the wheel stutter.
-    if (qpHold && t >= qpHoldAt) return;
+    if (paused || (qpHold && t >= qpHoldAt)) return;
+    GFX.pace(now, !quiet); GFX.time(reduce ? 2 : t); if (tableObj) tableObj.tick(t); if (sky) sky.tick(reduce ? 2 : t); FINISH.tick(reduce ? 2 : t);
+    for (let i = cels.length - 1; i >= 0; i--) if (cels[i].update(dt) === false) cels.splice(i, 1);
     // card tweens
     cardMeshes.forEach(m => {
       const tw = m.userData.tw; if (!tw) return;
       const u = clamp((t - tw.t0) / tw.d, 0, 1); if (u <= 0) return;
       const e = u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
       m.position.lerpVectors(tw.p0, tw.p1, e); m.position.y += Math.sin(Math.PI * e) * tw.arc;
-      m.quaternion.slerpQuaternions(tw.q0, tw.q1, e);
+      m.quaternion.slerpQuaternions(tw.q0, tw.q1, e); if (tw.s0 !== tw.s1) m.scale.setScalar(tw.s0 + (tw.s1 - tw.s0) * e);
       if (u >= 1) { m.userData.tw = null; if (m.userData.hide) m.visible = false; }
     });
     // decor pop-in and ring pulse
@@ -380,11 +425,12 @@
     stepDice(t, dt);
     Object.keys(avs).forEach(k => {
       const i = +k, A = avs[k];
-      const want = 1.25; // avatars always stay full size, so reactions are always visible
+      const want = 1.25; // avatars always stay full size, so emotes and reactions are always visible
       A.s += (want - A.s) * (1 - Math.exp(-dt * 6)); A.a.root.scale.setScalar(Math.max(0.01, A.s));
       A.a.update(t, dt, !!(st && st.ph === 'play' && st.turn === i));
     });
-    labels.forEach(l => { l.visible = true; }); // name badges always show
+    // name badges always show; the one whose turn it is breathes a little
+    labels.forEach((l, i) => { l.visible = true; const k = l.userData.active ? 1 + Math.sin(t * 4) * 0.04 : 1; l.scale.set(2.6 * k, 0.65 * k, 1); });
     // fx
     for (let i = fx.length - 1; i >= 0; i--) {
       const m = fx[i], u = m.userData;
@@ -411,6 +457,11 @@
     if (!idle) slow = 0.09;
     if (lobby) { if (idle) { if (!menu) camD.az += dt * 0.06; else camD.az = 2.25; camD.pol = menu ? 1.1 : 0.95; camD.rad = (menu ? 15 : 19) * far; } const sh = menu && asp > 1.1 ? 4.2 : 0; camD.tg.set(-Math.sin(camS.az) * sh, menu ? 0.6 : 0, Math.cos(camS.az) * sh); }
     else if (st && st.ph === 'roll' && auto && idle) { camD.az = camS.az + wrapA(seatAngle(me) - camS.az); camD.pol = 0.68; camD.rad = Math.max(14, fitRad(3.75)); camD.tg.set(0, 0, 0); slow = 0.9; }
+    else if (auto && idle && st && st.ph === 'play' && st.g && st.g !== 'deal') {
+      // Last Call and Briscola happen in the middle: stay behind your own cards and lean a little toward whose turn it is
+      camD.az = camS.az + wrapA(seatAngle(me) + clamp(wrapA(seatAngle(focusP) - seatAngle(me)), -1, 1) * .12 + Math.sin(t * .13) * .05 - camS.az);
+      camD.pol = 0.74; camD.rad = Math.max(13.5, fitRad(3.6)); camD.tg.set(0, 0, 0.2 * Math.sin(seatAngle(me))); slow = 0.9;
+    }
     else if (auto && idle) {
       const zoom = t < zoomUntil;
       const fp = zoom ? zoomSeat : focusP;
@@ -435,32 +486,34 @@
     // aim the lens at the middle of the uncovered part of the screen, not behind the hand
     const off = (hudIn.bot - hudIn.top) / 2;
     if (Math.abs(off) > 0.5) cam.setViewOffset(vw, vh, 0, off, vw, vh); else if (cam.view && cam.view.enabled) cam.clearViewOffset();
-    R.render(scene, cam);
+    GFX.render(R, scene, cam, GFX.tier < 1 ? noMirror() : []);
+    const camMoving = Object.values(camV).some(v => Math.abs(v) > 0.002);
+    quiet = idle && !camMoving && !fx.length && !cels.length && !spin && !held && !Object.keys(dice).length && !cardMeshes.some(m => m.userData.tw);
+  }
+  // A hidden card turned out to be a different card than the one drawn there (the server keeps hands secret):
+  // swap the two cards' places on the table at once, so the right one flies from where it really was.
+  function swapCards(a, b) {
+    const A = cardMeshes[a], B = cardMeshes[b]; if (!A || !B || a === b) return;
+    const p = A.position.clone(), q = A.quaternion.clone(), v = A.visible, k = A.userData.key, tw = A.userData.tw, h = A.userData.hide;
+    A.position.copy(B.position); A.quaternion.copy(B.quaternion); A.visible = B.visible; A.userData.key = B.userData.key; A.userData.tw = B.userData.tw; A.userData.hide = B.userData.hide;
+    B.position.copy(p); B.quaternion.copy(q); B.visible = v; B.userData.key = k; B.userData.tw = tw; B.userData.hide = h;
   }
 
   // ---------- dice ----------
-  const dice = {}; let diceMats = null; let diceClearAt = 0;
-  function pipTex(v) {
-    const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d');
-    g.fillStyle = '#fbf6ea'; g.fillRect(0, 0, S, S);
-    const gr = g.createRadialGradient(S / 2, S / 2, S * .3, S / 2, S / 2, S * .75); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(120,100,70,.35)'); g.fillStyle = gr; g.fillRect(0, 0, S, S);
-    const P = { 1: [[.5, .5]], 2: [[.27, .27], [.73, .73]], 3: [[.25, .25], [.5, .5], [.75, .75]], 4: [[.27, .27], [.73, .27], [.27, .73], [.73, .73]], 5: [[.26, .26], [.74, .26], [.5, .5], [.26, .74], [.74, .74]], 6: [[.27, .23], [.73, .23], [.27, .5], [.73, .5], [.27, .77], [.73, .77]] }[v];
-    P.forEach(([x, y]) => { g.beginPath(); g.arc(x * S, y * S, v === 1 ? 30 : 22, 0, 7); g.fillStyle = v === 1 ? '#c62828' : '#1d1a16'; g.fill(); });
-    return texFromCanvas(cv);
-  }
-  // box faces: +x,-x,+y,-y,+z,-z
-  const FACEV = [3, 4, 1, 6, 2, 5];
+  const dice = {}; let diceClearAt = 0;
   function faceUp(v) {
     const X = V3(1, 0, 0), Z = V3(0, 0, 1), q = new T.Quaternion();
     if (v === 1) return q; if (v === 6) return q.setFromAxisAngle(X, Math.PI);
     if (v === 2) return q.setFromAxisAngle(X, -Math.PI / 2); if (v === 5) return q.setFromAxisAngle(X, Math.PI / 2);
     if (v === 3) return q.setFromAxisAngle(Z, Math.PI / 2); return q.setFromAxisAngle(Z, -Math.PI / 2);
   }
+  // each seat rolls its own dice design (P.dc); unknown ids roll the classic dice
+  const diceFor = pi => DICE.materials((st && st.p && st.p[pi] && st.p[pi].dc) || 'ivory');
   function rollDie(pi, v) {
-    if (!diceMats) diceMats = FACEV.map(n => new T.MeshStandardMaterial({ map: pipTex(n), roughness: .35 }));
     diceClearAt = 0;
-    let d = dice[pi];
-    if (!d) { const m = new T.Mesh(new T.BoxGeometry(.72, .72, .72), diceMats); m.castShadow = true; scene.add(m); d = dice[pi] = { m }; }
+    let d = dice[pi]; const mats = diceFor(pi);
+    if (!d) { const m = new T.Mesh(DICE.geometry(), mats); m.castShadow = true; scene.add(m); d = dice[pi] = { m }; }
+    else d.m.material = mats;
     const Rs = seatR();
     const p0 = local(pi, 0, Rs + 2.6).setY(2.6), p1 = local(pi, (Math.random() - .5) * .8, Rs - 2.5).setY(.36);
     const qF = new T.Quaternion().setFromAxisAngle(V3(0, 1, 0), seatYaw(pi) + (Math.random() - .5) * .6).multiply(faceUp(v));
@@ -482,7 +535,8 @@
     });
   }
 
-  function react(pi, k) { const A = avs[pi]; if (A) A.a.react(k, clock.elapsedTime); }
+  function react(pi, k) { const A = avs[pi]; if (A) A.a.react(k, clock.elapsedTime, st && st.p && st.p[pi] && st.p[pi].rx); }
+  function emote(pi, id) { const A = avs[pi]; return !!(A && A.a.emote && A.a.emote(id, clock.elapsedTime)); }
   function renderer() { return R; }
-  window.SCENE = { renderer, react, rollDie, clearDice, setMenu(v) { menu = v; }, setQpHold(v) { v = !!v; if (v === qpHold) return; qpHold = v; qpHoldAt = (clock ? clock.elapsedTime : 0) + 0.9; }, init, layout, focus, setFocus, setAuto, burst, coins, get auto() { return auto; } };
+  window.SCENE = { renderer, react, emote, celebrate, setTable, setSkyline, setPaused(v) { paused = !!v; if (!v) lastT = -1; }, setQpHold(v) { v = !!v; if (v === qpHold) return; qpHold = v; qpHoldAt = (clock ? clock.elapsedTime : 0) + 0.9; if (!v) lastT = -1; }, get tableId() { return tableId; }, rollDie, clearDice, swapCards, wake() { quiet = false; }, setMenu(v) { menu = v; }, init, layout, focus, setFocus, setAuto, setTags, burst, coins, get auto() { return auto; } };
 })();

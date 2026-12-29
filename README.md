@@ -1,6 +1,8 @@
 # Deal Estate
 
-A 3D online property card game for 2 to 5 players, playable in any modern browser.
+Three card games at one 3D table for 2 to 5 players, playable in any modern browser: **Deal Estate** (the property game,
+106 cards), **Last Call** (a color-matching game) and **Briscola** (the Italian trick game, 2 to 4 players). Same rooms,
+bots, characters and Locker for all three.
 
 - Quick Play: get matched with other players online. A countdown starts once a second player is found, and bots fill any empty seats.
 - Host a game, text friends the room code, and play together from anywhere.
@@ -9,6 +11,17 @@ A 3D online property card game for 2 to 5 players, playable in any modern browse
 - Practice offline against bots at Easy, Medium or Hard. The bot logic lives in `engine.js` (`botMove`); Medium and Hard score positions using only what a player at the table could know.
 
 Hosted with GitHub Pages: Settings → Pages → Branch `main` → Save.
+
+## Code
+
+- `engine.js`: the card list, seats, dice roll and Deal Estate's rules and bots. `games.js`: the other two games.
+- `art.js`, `faces.js`: card faces, all drawn in code. `scene.js`, `app.js`: the 3D table and the screens.
+- `npm test`: rules, whole bot games, stats and catalog checks.
+- `npm run build:artifact`: the claude.ai version in `www-artifact/`. It uses the page's own rooms, so it has no accounts or friends.
+
+**Playing with version 1.0 of the iOS app.** It knows only Deal Estate, with a slightly different deck and five characters.
+When someone on it joins a room, or a game was saved by it, the game uses that deck (`DE.useDeck` in `engine.js`). A room
+won't start Last Call or Briscola with them. Never change the number of an existing card in `engine.js`: both versions share them.
 
 ## iOS app
 

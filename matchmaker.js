@@ -23,14 +23,15 @@
   const CFG = (window.DE_CONFIG && window.DE_CONFIG.quickPlay) || {};
   const COUNT_MS = Math.min(15, Math.max(5, CFG.countdownSec || 12)) * 1000;
   const TABLE = Math.min(5, Math.max(2, CFG.tableSize || 4));
-  const LOBBY = 'de-quickplay-v1';
+  // one queue per game; Deal Estate's is the one every version of the app knows
+  const LOBBY = () => { const g = window.DE_GAME || 'deal'; return g === 'deal' ? 'de-quickplay-v1' : 'de-quickplay-' + g + '-v1'; };
   const genCode = () => { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; let s = ''; for (let i = 0; i < 6; i++) s += a[Math.random() * a.length | 0]; return s; };
   const cmp = (a, b) => (a.t - b.t) || (a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0);
   const prof = q => ({ pid: q.pid, name: q.name, hue: q.hue, av: q.av });
 
   function relaySearch(roomApi, me, cb) {
     let room = null, unsub = null, done = false, tick = null, peers = [];
-    const mine = { v: 1, pid: me.pid, name: me.name, hue: me.hue | 0, av: me.av | 0, t: Date.now() };
+    const mine = { v: 1, pid: me.pid, name: me.name, hue: me.hue | 0, av: me.av | 0, fc: me.fc || '', bk: [], t: Date.now() };
     // leader state
     let group = [], deadline = 0, lastPub = 0;
     // follower state: best local estimate of each leader deadline
@@ -56,9 +57,15 @@
       const gone = new Set(); all.forEach(q => { if (q.go && Array.isArray(q.go.ids)) q.go.ids.forEach(id => gone.add(id)); });
       // a leader that has sent me to a room: go
       for (const q of all) if (q !== mine && q.go && typeof q.go.code === 'string' && Array.isArray(q.go.ids) && q.go.ids.includes(me.pid)) return finish({ code: q.go.code, host: false, ids: q.go.ids.slice(), hostPid: q.pid });
+      // players I blocked, by id: published so that everyone builds the same tables and never seats us together
+      const bk = all.filter(q => q !== mine && ((me.bn || []).includes(q.name) || (q.fc && (me.bc || []).includes(q.fc)))).map(q => q.pid).sort().slice(0, 20);
+      if (bk.join() !== mine.bk.join()) pub({ bk });
+      const clash = (a, b) => (Array.isArray(a.bk) && a.bk.includes(b.pid)) || (Array.isArray(b.bk) && b.bk.includes(a.pid));
       const queue = all.filter(q => !gone.has(q.pid)).sort(cmp);
-      const at = queue.indexOf(mine); if (at < 0) return;
-      const g = queue.slice(at - at % TABLE, at - at % TABLE + TABLE);
+      if (!queue.includes(mine)) return;
+      const tables = [];
+      queue.forEach(q => { const t = tables.find(t => t.length < TABLE && !t.some(x => clash(x, q))); if (t) t.push(q); else tables.push([q]); });
+      const g = tables.find(t => t.includes(mine));
       if (g[0] === mine) {
         // leader: run the countdown
         const ids = g.map(q => q.pid);
@@ -88,7 +95,7 @@
     }
 
     (async () => {
-      try { room = await roomApi.join(LOBBY); } catch (e) { room = null; }
+      try { room = await roomApi.join(LOBBY()); } catch (e) { room = null; }
       if (done) { if (room && room !== roomApi && room.leave) room.leave().catch(() => { }); room = null; return; }
       if (!room) { try { cb.onError && cb.onError('Could not reach the matchmaking lobby'); } catch (e) { } return; }
       unsub = room.onPeers(ch => { peers = ch.peers || []; step(); });
@@ -103,27 +110,29 @@
   // Backend 'cloud': the Matchmaker Durable Object on the game's server holds the queue and runs the countdown,
   // so every player sees the same group and the same clock (protocol in server/src/index.js).
   function cloudSearch(me, cb) {
-    const url = window.DE_CONFIG.server.replace(/^http/, 'ws').replace(/\/+$/, '') + '/match';
+    const url = ((window.DE_SRV && DE_SRV.base) || window.DE_CONFIG.server).replace(/^http/, 'ws').replace(/\/+$/, '') + '/match';
     let ws = null, done = false, ping = null, lastUpd = '';
     const update = u => { const k = JSON.stringify([u.phase, u.players.map(p => p.pid), u.endsAt ? Math.round(u.endsAt / 250) : 0]); if (k !== lastUpd) { lastUpd = k; try { cb.onUpdate && cb.onUpdate(u); } catch (e) { console.error(e); } } };
     const stop = () => { clearInterval(ping); const s = ws; ws = null; if (s) { s.onclose = null; try { s.close(1000); } catch (e) { } } };
     try { ws = new WebSocket(url); } catch (e) { setTimeout(() => cb.onError && cb.onError('Could not reach the matchmaking server'), 0); return { cancel() { done = true; } }; }
-    ws.onopen = () => { ws.send(JSON.stringify({ t: 'search', pid: me.pid, name: me.name, hue: me.hue | 0, av: me.av | 0, fc: me.fc || undefined, bn: me.bn || [], bc: me.bc || [] })); ping = setInterval(() => { try { ws && ws.send('ping'); } catch (e) { } }, 20000); };
+    ws.onopen = () => { ws.send(JSON.stringify({ t: 'search', pid: me.pid, name: me.name, hue: me.hue | 0, av: me.av | 0, fc: me.fc || undefined, bn: me.bn || [], bc: me.bc || [], bp: me.bp || [], lo: me.lo || undefined })); ping = setInterval(() => { try { ws && ws.send('ping'); } catch (e) { } }, 20000); };
     ws.onmessage = ev => {
       if (done || ev.data === 'pong') return;
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'state') update({ phase: m.phase, players: m.players || [], endsAt: m.phase === 'count' ? Date.now() + (m.endsInMs | 0) : 0, waiting: m.waiting });
-      else if (m.t === 'match' && typeof m.code === 'string') { done = true; stop(); try { cb.onMatch && cb.onMatch({ code: m.code, host: !!m.host, ids: m.ids || [], hostPid: m.hostPid }); } catch (e) { console.error(e); } }
+      else if (m.t === 'match' && typeof m.code === 'string') { done = true; stop(); try { cb.onMatch && cb.onMatch({ code: m.code, host: !!m.host, ids: m.ids || [], hostPid: m.hostPid, game: m.game && typeof m.game.gid === 'string' ? m.game : null }); } catch (e) { console.error(e); } }
     };
     ws.onclose = () => { clearInterval(ping); if (done) return; done = true; ws = null; try { cb.onError && cb.onError('Lost the matchmaking server'); } catch (e) { } };
     update({ phase: 'search', players: [{ pid: me.pid, name: me.name, hue: me.hue, av: me.av }] });
     return { cancel() { if (done) return; done = true; stop(); } };
   }
 
-  const cloud = !!(window.DE_CONFIG && window.DE_CONFIG.server) && !!window.__cloud;
+  // The live server's matchmaker has a single queue, shared with version 1.0 of the app, so it matches Deal Estate only.
+  // The other games meet in a lobby room of their own on the same server.
+  const cloud = () => (window.DE_GAME || 'deal') === 'deal' && (!!(window.DE_SRV && DE_SRV.lab) || (!!(window.DE_CONFIG && window.DE_CONFIG.server) && !!window.__cloud && !window.DE_CONFIG.lab));
   window.MATCH = {
     COUNT_MS, TABLE,
-    backend: cloud ? 'cloud' : 'relay',
-    search(roomApi, me, cb) { return cloud ? cloudSearch(me, cb) : relaySearch(roomApi, me, cb); },
+    get backend() { return cloud() ? 'cloud' : 'relay'; },
+    search(roomApi, me, cb) { return cloud() ? cloudSearch(me, cb) : relaySearch(roomApi, me, cb); },
   };
 })();
